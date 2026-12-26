@@ -13,8 +13,13 @@ import frappe.desk.form.meta
 import frappe.utils
 from frappe import _, _dict
 from frappe.core.doctype.comment.comment import get_document_comments
+from frappe.deprecation_dumpster import (
+	get_title_values_for_link_and_dynamic_link_fields,
+	get_title_values_for_table_and_multiselect_fields,
+)
+from frappe.desk.doctype.tag.tag import get_tag_colors
 from frappe.desk.form.document_follow import is_document_followed
-from frappe.desk.link_title import send_link_titles
+from frappe.desk.link_title import get_doc_link_titles, send_link_titles
 from frappe.model.document import Document
 from frappe.model.utils.user_settings import get_user_settings
 from frappe.permissions import (
@@ -26,7 +31,7 @@ from frappe.permissions import (
 from frappe.utils.data import cstr
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET", "POST"])
 def getdoc(doctype: str, name: str | int):
 	"""
 	Loads a doclist for a given document. This method is called directly from the client.
@@ -65,7 +70,7 @@ def getdoc(doctype: str, name: str | int):
 	frappe.response.docs.append(doc)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET", "POST"])
 def getdoctype(doctype: str, with_parent: int | bool = False):
 	"""load doctype"""
 	validate_desk_user()
@@ -97,7 +102,7 @@ def get_meta_bundle(doctype):
 	return bundle
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET", "POST"])
 def get_docinfo(
 	doc: Document | dict | str | None = None,
 	doctype: str | None = None,
@@ -122,12 +127,13 @@ def get_docinfo(
 	docinfo = frappe._dict(user_info={})
 
 	add_comments(doc, docinfo)
+	tags = get_tags(doc.doctype, doc.name)
 
 	docinfo.update(
 		{
 			"doctype": doc.doctype,
 			"name": doc.name,
-			"attachments": get_attachments(doc.doctype, doc.name),
+			"attachments": get_attachments(doc.doctype, doc.name, include_stored_prints=True),
 			"communications": communications_except_auto_messages,
 			"automated_messages": automated_messages,
 			"versions": get_versions(doc),
@@ -138,7 +144,9 @@ def get_docinfo(
 			"additional_timeline_content": get_additional_timeline_content(doc.doctype, doc.name),
 			"milestones": get_milestones(doc.doctype, doc.name, limit=0),
 			"is_document_followed": is_document_followed(doc.doctype, doc.name, frappe.session.user),
-			"tags": get_tags(doc.doctype, doc.name),
+			"tags": tags,
+			# the sidebar draws the pills in their stored colour before Desk loads every tag colour
+			"tag_colors": get_tag_colors(tags.split(",")) if tags else {},
 			"document_email": get_document_email(doc.doctype, doc.name),
 		}
 	)
@@ -154,10 +162,11 @@ ATTACHMENT_FIELDNAME_RE = re.compile(r"data-fieldname=['\"]([^'\"]*)['\"]")
 def add_comments(doc, docinfo):
 	# divide comments into separate lists
 	docinfo.comments = []
-	docinfo.shared = []
+	docinfo.share_logs = []
 	docinfo.assignment_logs = []
 	docinfo.attachment_logs = []
 	docinfo.info_logs = []
+	docinfo.tag_logs = []
 	docinfo.like_logs = []
 	docinfo.workflow_logs = []
 
@@ -175,7 +184,7 @@ def add_comments(doc, docinfo):
 				c.content = frappe.utils.markdown(c.content)
 				docinfo.comments.append(c)
 			case "Shared" | "Unshared":
-				docinfo.shared.append(c)
+				docinfo.share_logs.append(c)
 			case "Assignment Completed" | "Assigned":
 				docinfo.assignment_logs.append(c)
 			case "Attachment" | "Attachment Removed":
@@ -187,6 +196,8 @@ def add_comments(doc, docinfo):
 				docinfo.attachment_logs.append(c)
 			case "Info" | "Edit" | "Label":
 				docinfo.info_logs.append(c)
+			case "Tag" | "Tag Removed":
+				docinfo.tag_logs.append(c)
 			case "Like":
 				docinfo.like_logs.append(c)
 			case "Workflow":
@@ -208,7 +219,9 @@ def get_milestones(doctype, name, start=0, limit=20):
 	)
 
 
-def get_attachments(dt, dn):
+def get_attachments(dt, dn, include_stored_prints=False):
+	from frappe.printing.doctype.stored_print.stored_print import get_stored_files
+
 	files = frappe.get_all(
 		"File",
 		fields=[
@@ -223,6 +236,13 @@ def get_attachments(dt, dn):
 		],
 		filters={"attached_to_name": str(dn), "attached_to_doctype": dt},
 	)
+	if files and not include_stored_prints:
+		stored_files = get_stored_files(dt, dn)
+		files = [file for file in files if file.name not in stored_files]
+	elif files and frappe.get_meta(dt).max_attachments:
+		stored_files = get_stored_files(dt, dn)
+		for file in files:
+			file.is_stored_print = file.name in stored_files
 	restricted = get_permlevel_restricted_fieldnames(dt)
 	if not restricted:
 		return files
@@ -259,7 +279,7 @@ def get_permlevel_restricted_fieldnames(dt) -> set:
 	return restricted
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET", "POST"])
 def get_filtered_attachments(dt: str, dn: str | int, filters: str):
 	frappe.read_doc(dt, dn)
 	filters = frappe.parse_json(filters)
@@ -377,7 +397,7 @@ def get_versions(doc: "Document") -> list[dict]:
 	return mask_version_data(readable_versions, doc.doctype)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET", "POST"])
 def get_communications(doctype: str, name: str | int, start: str | int = 0, limit: str | int = 20):
 	from frappe.utils import cint
 
@@ -424,7 +444,7 @@ def _get_communications(doctype, name, start=0, limit=20):
 			c.attachments = json.dumps(
 				frappe.get_all(
 					"File",
-					fields=["file_url", "is_private"],
+					fields=["file_url", "file_name", "file_size", "is_private"],
 					filters={"attached_to_doctype": "Communication", "attached_to_name": c.name},
 				)
 			)
@@ -443,7 +463,7 @@ def get_communication_data(
 			C.sender, C.sender_full_name, C.cc, C.bcc,
 			C.creation AS creation, C.subject, C.delivery_status,
 			C._liked_by, C.reference_doctype, C.reference_name,
-			C.read_by_recipient, C.recipients
+			C.read_by_recipient, C.recipients, C.sent_or_received
 		"""
 
 	conditions = ""
@@ -596,51 +616,7 @@ def get_additional_timeline_content(doctype, docname):
 
 
 def set_link_titles(doc):
-	link_titles = {}
-	link_titles.update(get_title_values_for_link_and_dynamic_link_fields(doc))
-	link_titles.update(get_title_values_for_table_and_multiselect_fields(doc))
-
-	send_link_titles(link_titles)
-
-
-def get_title_values_for_link_and_dynamic_link_fields(doc, link_fields=None):
-	link_titles = {}
-
-	if not link_fields:
-		meta = frappe.get_meta(doc.doctype)
-		link_fields = meta.get_link_fields() + meta.get_dynamic_link_fields()
-
-	for field in link_fields:
-		if not (doc_fieldvalue := getattr(doc, field.fieldname, None)):
-			continue
-
-		doctype = field.options if field.fieldtype == "Link" else doc.get(field.options)
-
-		meta = frappe.get_meta(doctype) if doctype else None
-		if not meta or not meta.title_field or not meta.show_title_field_in_link:
-			continue
-
-		link_title = frappe.db.get_value(doctype, doc_fieldvalue, meta.title_field, cache=True, order_by=None)
-		link_titles.update({doctype + "::" + doc_fieldvalue: link_title or doc_fieldvalue})
-
-	return link_titles
-
-
-def get_title_values_for_table_and_multiselect_fields(doc, table_fields=None):
-	link_titles = {}
-
-	if not table_fields:
-		meta = frappe.get_meta(doc.doctype)
-		table_fields = meta.get_table_fields(include_computed=True)
-
-	for field in table_fields:
-		if not doc.get(field.fieldname):
-			continue
-
-		for value in doc.get(field.fieldname):
-			link_titles.update(get_title_values_for_link_and_dynamic_link_fields(value))
-
-	return link_titles
+	send_link_titles(get_doc_link_titles(doc, fallback_to_name=True))
 
 
 def update_user_info(docinfo, doc=None):
@@ -658,6 +634,7 @@ def update_user_info(docinfo, doc=None):
 	users.update(d.owner for d in docinfo.workflow_logs)
 	users.update(d.owner for d in docinfo.like_logs)
 	users.update(d.owner for d in docinfo.info_logs)
+	users.update(d.owner for d in docinfo.tag_logs)
 	users.update(d.owner for d in docinfo.attachment_logs)
 	users.update(d.owner for d in docinfo.assignment_logs)
 	users.update(d.owner for d in docinfo.comments)
@@ -666,7 +643,7 @@ def update_user_info(docinfo, doc=None):
 	frappe.utils.add_user_info(users, docinfo.user_info)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET", "POST"])
 def get_user_info_for_viewers(users: str | list):
 	validate_desk_user()
 

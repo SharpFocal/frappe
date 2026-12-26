@@ -186,19 +186,19 @@ def get_datetime(
 		return parser.parse(datetime_str)
 
 
-def get_timedelta(time: str | datetime.timedelta | None = None) -> datetime.timedelta | None:
-	"""Return `datetime.timedelta` object from string value of a valid time format.
+def get_timedelta(time: str | datetime.time | datetime.timedelta | None = None) -> datetime.timedelta | None:
+	"""Return `datetime.timedelta` object from a time value.
 
 	Return None if `time` is not a valid format.
 
 	Args:
-	        time (str | datetime.timedelta): A valid time representation. This string is parsed
+	        time (str | datetime.time | datetime.timedelta): A valid time representation. Strings are parsed
 	        using `dateutil.parser.parse`. Examples of valid inputs are:
 	        '0:0:0', '17:21:00', '2012-01-19 17:21:00'. Checkout
 	        https://dateutil.readthedocs.io/en/stable/parser.html#dateutil.parser.parse
 
 	Return:
-	        datetime.timedelta: Timedelta object equivalent of the passed `time` string
+	        datetime.timedelta: Timedelta object equivalent of the passed `time` value
 	"""
 	if isinstance(time, datetime.timedelta):
 		return time
@@ -207,7 +207,7 @@ def get_timedelta(time: str | datetime.timedelta | None = None) -> datetime.time
 
 	try:
 		try:
-			t = parser.parse(time)
+			t = time if isinstance(time, datetime.time) else parser.parse(time)
 		except ParserError as e:
 			if "day" in e.args[1] or "hour must be in" in e.args[0]:
 				return parse_timedelta(time)
@@ -1636,6 +1636,8 @@ def in_words(integer: int, in_million=True) -> str:
 		ret = num2words(integer, lang="en")
 	except OverflowError:
 		ret = num2words(integer, lang="en")
+	if locale and locale.startswith("es"):
+		ret = re.sub(r"\b(veinti)?uno(?= mil| bill)", lambda m: "veintiún" if m.group(1) else "un", ret)
 	return ret.replace("-", " ")
 
 
@@ -1729,9 +1731,14 @@ def get_image_thumbnail_uri(url: str, max_dim: int = 400, quality: int = 80) -> 
 			with open(path, "rb") as f:
 				content = f.read()
 		else:
-			import requests
+			from requests.adapters import Retry
 
-			r = requests.get(url, timeout=5, stream=True, allow_redirects=False)
+			from frappe.utils.safe_exec import get_safe_request_session
+
+			session = get_safe_request_session()
+			for adapter in session.adapters.values():
+				adapter.max_retries = Retry(total=0, read=False)
+			r = session.get(url, timeout=5, stream=True, allow_redirects=False)
 			r.raise_for_status()
 			chunks, total = [], 0
 			for chunk in r.iter_content(8192):
@@ -2279,14 +2286,16 @@ def filter_operator_timespan(value: str, pattern: str) -> bool:
 
 
 def convert_type_for_between_filters(value: DateTimeLikeObject, set_time: datetime.time) -> datetime.datetime:
-	"""Expand a date-only bound to a datetime using set_time; leave datetimes as-is."""
+	"""Expand a date-only bound to a datetime using set_time; return datetimes as naive system time."""
 	if isinstance(value, str):
-		if " " in value.strip():
+		if " " in value.strip() or re.search(r"\d[Tt]\d", value):
 			value = get_datetime(value)
 		else:
 			value = getdate(value)
 
 	if isinstance(value, datetime.datetime):
+		if value.tzinfo:
+			value = convert_utc_to_system_timezone(value).replace(tzinfo=None)
 		return value
 	elif isinstance(value, datetime.date):
 		return datetime.datetime.combine(value, set_time)
@@ -2378,6 +2387,7 @@ def compare(val1: Any, condition: str, val2: Any, fieldtype: str | None = None) 
 			if val1 is not None:
 				val1 = cast(fieldtype, val1)
 			if fieldtype == "Datetime":
+				val1 = convert_type_for_between_filters(val1, set_time=datetime.time())
 				val2 = [
 					convert_type_for_between_filters(val2[0], set_time=datetime.time()),
 					convert_type_for_between_filters(val2[1], set_time=datetime.time(23, 59, 59, 999999)),
@@ -2700,6 +2710,8 @@ def guess_date_format(date_string: str) -> str:
 		r"%d/%b/%Y",
 		r"%d %b %Y",
 		r"%d %B %Y",
+		r"%d %b %y",
+		r"%d %B %y",
 		r"%d-%b-%Y",
 		r"%d-%b-%y",
 		r"%d-%m-%Y",

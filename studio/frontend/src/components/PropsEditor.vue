@@ -2,8 +2,8 @@
 	<template v-if="isObjectEmpty(componentProps)">
 		<EmptyState v-if="showComponentEditorLink">
 			<span>
-				No editable properties yet. Add inputs inside the
-				<button class="cursor-pointer underline" @click="openComponentEditor">component editor</button>
+				No props yet. Add props in the
+				<button class="cursor-pointer underline" @click="openComponentEditor">component editor</button>.
 			</span>
 		</EmptyState>
 		<EmptyState
@@ -24,8 +24,12 @@
 				v-if="!isTestingComponent"
 				:block="block"
 				@update:modelValue="(value, bindVariable) => setDynamicValue(propName, value, bindVariable)"
-				:class="{ 'mt-1 self-start': isCodeField(config.inputType) || Boolean(config.editor) }"
+				:class="{
+					'mt-1 self-start':
+						isCodeField(config.inputType) || config.inputType === 'textarea' || Boolean(config.editor),
+				}"
 				:isVariableBound="isVariableBound(config.modelValue)"
+				:syncByDefault="isSyncByDefault(propName)"
 			/>
 
 			<Code
@@ -128,7 +132,7 @@
 import { computed, ref } from "vue"
 import { Button } from "frappe-ui"
 import EmptyState from "@/components/EmptyState.vue"
-import Block from "@/utils/block"
+import Block from "@/runtime/utils/block"
 
 import InlineInput from "@/components/InlineInput.vue"
 import ArrayInput from "@/components/ArrayInput.vue"
@@ -136,18 +140,18 @@ import { isObjectEmpty } from "@/utils/helpers"
 import Code from "@/components/Code.vue"
 import { useStudioCompletions, useDynamicValueCompletions } from "@/utils/completions/useStudioCompletions"
 import type { CompletionContext } from "@codemirror/autocomplete"
-import useComponentStore from "@/stores/componentStore"
+import useComponentStore from "@/runtime/stores/componentStore"
 import { getComponentProps } from "@/utils/components"
-import { isDynamicValue } from "@/utils/code"
+import { isDynamicValue } from "@/runtime/utils/code"
 import useCanvasStore from "@/stores/canvasStore"
 import blockController from "@/utils/blockController"
 import useComponentEditorStore from "@/stores/componentEditorStore"
 import type { ComponentProp, ComponentProps } from "@/types"
-import { StudioComponentInput } from "@/types/Studio/StudioComponent"
+import { StudioComponentInput } from "@/runtime/types/Studio/StudioComponent"
 import DynamicValueSelector from "@/components/DynamicValueSelector.vue"
 import DeprecatedProps from "@/components/DeprecatedProps.vue"
 import useStudioStore from "@/stores/studioStore"
-import useComponentInstance from "@/utils/useComponentInstance"
+import useComponentInstance from "@/runtime/utils/useComponentInstance"
 
 const props = defineProps<{
 	block?: Block
@@ -271,10 +275,16 @@ function setProp(propName: string, value: any) {
 	syncConditionalProps()
 }
 
+function removeProp(propName: string) {
+	getEditedBlocks().forEach((block) => block?.removeProp(propName))
+	syncConditionalProps()
+}
+
+const getEditedBlocks = () => (props.multiEdit ? blockController.getSelectedBlocks() : [props.block])
+
 // sync conditional non-registered props like select -> options on FormControl
 function syncConditionalProps() {
-	const blocks = props.multiEdit ? blockController.getSelectedBlocks() : [props.block]
-	blocks.forEach((block) => {
+	getEditedBlocks().forEach((block) => {
 		if (!block) return
 		Object.entries(propConfigs.value).forEach(([propName, config]) => {
 			if (!config.condition) return
@@ -316,7 +326,22 @@ const getFormattedValue = (propName: string) => {
 }
 
 const handlePropUpdate = (propName: string, newValue: any) => {
-	setProp(propName, newValue)
+	// a required prop keeps the empty value, so the component still receives it
+	const isEmpty = newValue === "" || newValue === null || newValue === undefined
+	if (isEmpty && !propConfigs.value[propName]?.required) {
+		removeProp(propName)
+	} else if (!isEmpty && componentProps.value[propName]?.inputType === "number") {
+		setProp(propName, Number(newValue))
+	} else {
+		setProp(propName, newValue)
+	}
+}
+
+// v-model props, while empty: a saved one-way value stays one-way
+const SYNC_BY_DEFAULT_PROPS = ["modelValue", "open"]
+const isSyncByDefault = (propName: string) => {
+	const value = props.block?.componentProps[propName]
+	return SYNC_BY_DEFAULT_PROPS.includes(propName) && (value === undefined || value === null || value === "")
 }
 
 const isVariableBound = (value: any) => {

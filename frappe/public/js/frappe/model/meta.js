@@ -103,6 +103,17 @@ $.extend(frappe.meta, {
 		return docfields;
 	},
 
+	/**
+	 * Fields that sum up a record, for link previews, Kanban cards and the like.
+	 * Value fields with `flag` set (such as in_preview), else the mandatory ones.
+	 * `usable(df)` narrows both lists. Mirrors Meta.get_display_fields on the server.
+	 */
+	get_display_fields: function (meta, flag, { usable = () => true } = {}) {
+		const is_usable_field = (df) => frappe.model.is_value_type(df.fieldtype) && usable(df);
+		const marked = meta.fields.filter((df) => df[flag] && is_usable_field(df));
+		return marked.length ? marked : meta.fields.filter((df) => df.reqd && is_usable_field(df));
+	},
+
 	get_linked_fields: function (doctype) {
 		return $.map(frappe.get_meta(doctype).fields, function (d) {
 			return d.fieldtype == "Link" ? d.options : null;
@@ -172,16 +183,19 @@ $.extend(frappe.meta, {
 			// found in parent
 			out = doctype;
 		} else {
-			frappe.meta.get_table_fields(doctype, true).every(function (d) {
-				if (
-					frappe.meta.has_field(d.options, key) ||
-					frappe.model.child_table_field_list.includes(key)
-				) {
-					out = d.options;
-					return false;
-				}
-				return true;
-			});
+			frappe.meta
+				.get_table_fields(doctype, true)
+				.sort((a, b) => cint(a.is_custom_field) - cint(b.is_custom_field))
+				.every(function (d) {
+					if (
+						frappe.meta.has_field(d.options, key) ||
+						frappe.model.child_table_field_list.includes(key)
+					) {
+						out = d.options;
+						return false;
+					}
+					return true;
+				});
 
 			if (!out) {
 				console.log(

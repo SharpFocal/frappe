@@ -6,10 +6,11 @@ from unittest.mock import patch
 import frappe
 import frappe.utils
 from frappe.core.doctype.doctype.test_doctype import new_doctype
-from frappe.custom.doctype.customize_form.test_customize_form import TestCustomizeForm
+from frappe.custom.doctype.customize_form import test_customize_form
 from frappe.desk.notifications import get_doc_count, get_open_count
 from frappe.tests import IntegrationTestCase
 from frappe.tests.test_query_builder import db_type_is, unimplemented_for
+from frappe.utils import get_user_by_email
 
 
 class TestDashboardConnections(IntegrationTestCase):
@@ -229,7 +230,7 @@ class TestDashboardConnections(IntegrationTestCase):
 
 	def test_external_doctype_link_with_dashboard_override(self):
 		# add a custom links
-		todo = TestCustomizeForm().get_customize_form("ToDo")
+		todo = test_customize_form.TestCustomizeForm().get_customize_form("ToDo")
 		todo.append("links", dict(link_doctype="Test Doctype D", link_fieldname="doclink", group="Test"))
 		todo.append("links", dict(link_doctype="Test Doctype E", link_fieldname="todo", group="Test"))
 		todo.run_method("save_customization")
@@ -254,12 +255,13 @@ class TestDashboardConnections(IntegrationTestCase):
 			self.assertEqual(len(connections["external_links_found"]), 2)
 
 		# remove the custom links
-		todo = TestCustomizeForm().get_customize_form("ToDo")
+		todo = test_customize_form.TestCustomizeForm().get_customize_form("ToDo")
 		todo.links = todo.links[:-2]
 		todo.run_method("save_customization")
 
 	def test_external_link_count_per_link_fieldname(self):
-		todo = frappe.get_doc(doctype="ToDo", description="test", allocated_to="test@example.com").insert()
+		user = get_user_by_email("test@example.com")
+		todo = frappe.get_doc(doctype="ToDo", description="test", allocated_to=user).insert()
 		frappe.get_doc(doctype="Test Doctype D", title="d-001", doclink=todo.name).insert()
 
 		dashboard = frappe._dict(

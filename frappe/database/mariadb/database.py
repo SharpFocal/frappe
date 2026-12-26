@@ -1,4 +1,5 @@
 import datetime
+import re
 from contextlib import contextmanager
 
 import MySQLdb
@@ -13,6 +14,10 @@ from frappe.database.utils import convert_datetime
 from frappe.utils import get_table_name, get_timezone_utc_offset
 
 ER_STATEMENT_TIMEOUT = 1969
+
+
+def quote_index_columns(fields: list[str] | tuple[str, ...]) -> str:
+	return ", ".join(re.sub(r"^`?(\w+)`?", r"`\1`", field.strip()) for field in fields)
 
 
 class MariaDBExceptionUtil:
@@ -201,6 +206,10 @@ def escape_timedelta(obj, mapping=None):
 	)
 
 
+def escape_time(obj, mapping=None):
+	return f"'{obj.replace(tzinfo=None).isoformat()}'"
+
+
 # adapted from pymysql
 def escape_dict(obj, mapping=None):
 	raise TypeError("dict can not be used as parameter")
@@ -214,6 +223,7 @@ class MariaDBDatabase(MariaDBConnectionUtil, MariaDBExceptionUtil, Database):
 		dict: escape_dict,
 		frozenset: escape_frozenset,
 		datetime.timedelta: escape_timedelta,  # not handled as desired by MySQLdb
+		datetime.time: escape_time,
 		# no need to specify UnicodeWithAttrs, as it subclasses str - which is handled
 	}
 	default_port = "3306"
@@ -477,7 +487,9 @@ class MariaDBDatabase(MariaDBConnectionUtil, MariaDBExceptionUtil, Database):
 			self.commit()
 			self.sql(
 				"""ALTER TABLE `{}`
-				ADD INDEX IF NOT EXISTS `{}`({})""".format(table_name, index_name, ", ".join(fields))
+				ADD INDEX IF NOT EXISTS `{}`({})""".format(
+					table_name, index_name, quote_index_columns(fields)
+				)
 			)
 			# Ensure that DB migration doesn't clear this index, assuming this is manually added
 			# via code or console.
@@ -536,7 +548,7 @@ class MariaDBDatabase(MariaDBConnectionUtil, MariaDBExceptionUtil, Database):
 			self.commit()
 			self.sql(
 				"""alter table `tab{}`
-					add unique `{}`({})""".format(doctype, constraint_name, ", ".join(fields))
+					add unique `{}`({})""".format(doctype, constraint_name, quote_index_columns(fields))
 			)
 
 	def updatedb(self, doctype, meta=None):

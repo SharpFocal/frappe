@@ -190,12 +190,7 @@ frappe.ui.Page = class Page {
 
 		// keyboard shortcuts
 		let menu_btn = this.menu_btn_group.find("button");
-		menu_btn
-			.attr("title", __("Menu"))
-			.tooltip({ delay: { show: 600, hide: 100 }, trigger: "hover" })
-			.on("click mousedown", function () {
-				$(this).tooltip("hide");
-			});
+		frappe.ui.tooltip(menu_btn, { text: __("Menu"), delay: 600 });
 		frappe.ui.keys.get_shortcut_group(this.page_actions[0]).add(menu_btn);
 
 		// The Menu / Actions dropdowns are espresso menus. The old bootstrap
@@ -207,6 +202,7 @@ frappe.ui.Page = class Page {
 			trigger: menu_btn,
 			align: "end",
 			options: () => this.build_dropdown_options(this.menu),
+			mobile_sheet: () => this.mobile_menu_sheet,
 		});
 		this.actions_dropdown = new frappe.ui.Dropdown({
 			trigger: this.actions_btn_group.find("button"),
@@ -255,17 +251,10 @@ frappe.ui.Page = class Page {
 	}
 
 	set_indicator(label, color) {
-		let indicator_html = `<span>${label}</span>`;
-		const is_mobile = frappe.is_mobile();
-		if (is_mobile) {
-			indicator_html = `<span class="indicator-doc-html" style="background-color: var(--${color}-400)"></span>`;
-		}
-		this.clear_indicator().removeClass("hide").html(indicator_html).attr("data-theme", color);
-
-		if (is_mobile) {
-			this.indicator.attr("title", label);
-			this.indicator.tooltip();
-		}
+		this.clear_indicator()
+			.removeClass("hide")
+			.html(`<span>${label}</span>`)
+			.attr("data-theme", color);
 	}
 
 	add_action_icon(icon, click, css_class = "", tooltip_label) {
@@ -279,11 +268,10 @@ frappe.ui.Page = class Page {
 			tooltip_label = frappe.unscrub(icon);
 		}
 
+		button.attr("aria-label", __(tooltip_label));
 		button.appendTo(this.icon_group.removeClass("hide"));
 		button.click(click);
-		button
-			.attr("title", __(tooltip_label))
-			.tooltip({ delay: { show: 600, hide: 100 }, trigger: "hover" });
+		frappe.ui.tooltip(button, { text: __(tooltip_label), delay: 600 });
 
 		return button;
 	}
@@ -573,7 +561,7 @@ frappe.ui.Page = class Page {
 		let $icon = ``;
 
 		if (icon) {
-			$icon = `<span class="menu-item-icon flex align-items-center justify-items-center">${frappe.utils.icon(
+			$icon = `<span class="menu-item-icon flex items-center justify-items-center">${frappe.utils.icon(
 				icon
 			)}</span>`;
 		}
@@ -691,6 +679,8 @@ frappe.ui.Page = class Page {
 			const css_class = [...li.classList, ...a.classList]
 				.filter((c) => !internal.includes(c))
 				.join(" ");
+			// added by the page's owner (inner buttons, frm.add_custom_button), not the standard menu
+			const user_action = li.classList.contains("user-action") || undefined;
 			const click = $li.data("menu_click");
 			const onclick = (e) => {
 				if (e && (e.ctrlKey || e.metaKey)) {
@@ -706,17 +696,19 @@ frappe.ui.Page = class Page {
 			// them as one "Group" row with a submenu instead
 			const nested = $li.data("menu_submenu");
 			if (nested) {
-				let submenu = nested_groups.get(nested.group);
-				if (!submenu) {
-					submenu = [];
-					nested_groups.set(nested.group, submenu);
-					segment_for($li.data("menu_group")).push({
+				let row = nested_groups.get(nested.group);
+				if (!row) {
+					row = {
 						label: nested.group,
 						css_class: css_class || undefined,
-						submenu,
-					});
+						user_action,
+						submenu: [],
+					};
+					nested_groups.set(nested.group, row);
+					segment_for($li.data("menu_group")).push(row);
 				}
-				submenu.push({
+				row.mobile_icon ??= $li.data("menu_mobile_icon");
+				row.submenu.push({
 					label: nested.label,
 					disabled: a.classList.contains("disabled"),
 					onclick,
@@ -732,6 +724,8 @@ frappe.ui.Page = class Page {
 				shortcut: $li.data("menu_shortcut") || undefined,
 				disabled: a.classList.contains("disabled"),
 				css_class: css_class || undefined,
+				user_action,
+				mobile_icon: $li.data("menu_mobile_icon"),
 				onclick,
 			});
 		});
@@ -914,7 +908,7 @@ frappe.ui.Page = class Page {
 	 * @param {object} action - function to be called when button is clicked
 	 * @param {string} group - Label of the group button
 	 */
-	add_inner_button(label, action, group, type = "default", align_right = false) {
+	add_inner_button(label, action, group, type = "default", align_right = false, mobile_icon) {
 		var me = this;
 		let _action = function () {
 			let btn = $(this);
@@ -923,7 +917,7 @@ frappe.ui.Page = class Page {
 		};
 
 		// Add actions as menu item in Mobile View. The store keeps the flat
-		// "Group > Label" item (dedupe and remove_custom_button look it up by
+		// "Group > Label" item (dedupe and remove_inner_button look it up by
 		// that label) — the snapshot renders stamped items as a nested
 		// "Group" row with a submenu instead.
 		let menu_item_label = group ? `${group} > ${label}` : label;
@@ -931,6 +925,7 @@ frappe.ui.Page = class Page {
 		if (group) {
 			menu_item.closest("li").data("menu_submenu", { group, label });
 		}
+		if (mobile_icon) menu_item.closest("li").data("menu_mobile_icon", mobile_icon);
 		menu_item.parent().addClass("hidden-xl");
 		if (this.menu_btn_group.hasClass("hide")) {
 			this.menu_btn_group.removeClass("hide").addClass("hidden-xl");
@@ -968,6 +963,7 @@ frappe.ui.Page = class Page {
 	}
 
 	remove_inner_button(label, group) {
+		let menu_item_label = group ? `${group} > ${label}` : label;
 		if (typeof label === "string") {
 			label = [label];
 		}
@@ -985,6 +981,15 @@ frappe.ui.Page = class Page {
 			}
 		} else {
 			this.inner_toolbar.find(`button[data-label="${encodeURIComponent(label)}"]`).remove();
+		}
+
+		let $menu_item = this.is_in_group_button_dropdown(
+			this.menu,
+			"li > a.grey-link > span",
+			menu_item_label
+		);
+		if ($menu_item) {
+			$menu_item.closest("li").remove();
 		}
 	}
 
@@ -1235,13 +1240,8 @@ frappe.ui.Page = class Page {
 			only_input: df.fieldtype == "Check" ? false : true,
 		});
 		f.refresh();
-		$(f.wrapper)
-			.addClass("col-md-2")
-			.attr("title", __(df.label, null, df.parent))
-			.tooltip({
-				delay: { show: 600, hide: 100 },
-				trigger: "hover",
-			});
+		$(f.wrapper).addClass("col-md-2");
+		frappe.ui.tooltip(f.wrapper, { text: __(df.label, null, df.parent), delay: 600 });
 		if (parent == this.filters) {
 			this.restyle_field(f);
 		}

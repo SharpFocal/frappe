@@ -665,6 +665,22 @@ class TestTypstTranslation(IntegrationTestCase):
 		self.assertEqual(typst_escape("Call ahead..."), "Call ahead..\\.")
 		self.assertEqual(typst_escape("12.5"), "12.5")
 
+	@unittest.skipUnless(has_typst(), "typst not installed")
+	def test_typst_str_value_is_literal_in_code_and_markup(self):
+		from io import BytesIO
+
+		from pypdf import PdfReader
+
+		from frappe.utils.typst_emitter import compile_typst_source, render_typst_template
+
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user("test@example.com")
+		value = 'Smith-Jones "Ltd" #(40+2)'
+		for template in ("#text({{ value | typst_str }})", "{{ value | typst_str }}"):
+			with self.subTest(template=template):
+				source = render_typst_template(template, {"value": value})
+				self.assertIn(value, PdfReader(BytesIO(compile_typst_source(source))).pages[0].extract_text())
+
 	def test_hostile_colors_are_dropped(self):
 		from frappe.utils.typst_emitter import safe_color
 
@@ -779,6 +795,33 @@ class TestTypstRender(IntegrationTestCase):
 			'Page #context counter(page).display("1"); of #context counter(page).final().first();', source
 		)
 
+	def test_last_page_footer_prints_on_the_last_page_only(self):
+		import io
+
+		from pypdf import PdfReader
+
+		from frappe.utils.print_format_generator import PrintFormatGenerator
+
+		footer = {"fieldtype": "Static Text", "text": "Authorised Signatory"}
+		pf = self.make(
+			layout_with(
+				*[{"fieldtype": "Static Text", "text": "Delivery line"}] * 120,
+				footer={"columns": [{"label": "", "fields": [footer]}], "show_on": "last_page"},
+			),
+			pdf_generator="Typst",
+		)
+		todo = self.make_todo()
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user("test@example.com")
+
+		with self.change_settings("Print Settings", repeat_header_footer=1):
+			pdf = PrintFormatGenerator(pf, todo).render_typst_pdf()
+
+		texts = [page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages]
+		self.assertGreater(len(texts), 1)
+		self.assertNotIn("Authorised Signatory", "".join(texts[:-1]))
+		self.assertIn("Authorised Signatory", texts[-1])
+
 	def test_field_alignment_matches_html(self):
 		from frappe.utils.print_format_generator import PrintFormatGenerator
 		from frappe.utils.typst_emitter import TypstEmitter
@@ -882,6 +925,32 @@ class TestTypstRender(IntegrationTestCase):
 		self.addCleanup(frappe.set_user, "Administrator")
 		frappe.set_user("test@example.com")
 		pdf = PrintFormatGenerator(pf, todo).render_pdf()
+		self.assertEqual(len(PdfReader(BytesIO(pdf)).pages[0].images), 1)
+
+	@unittest.skipUnless(has_typst(), "typst not installed")
+	def test_image_in_object_storage_prints(self):
+		from io import BytesIO
+
+		from PIL import Image
+		from pypdf import PdfReader
+
+		from frappe.storage import fake
+		from frappe.storage.tests import storage_v2
+		from frappe.utils.print_format_generator import PrintFormatGenerator
+
+		png = BytesIO()
+		Image.new("RGB", (40, 20), "navy").save(png, "PNG")
+		with storage_v2(), fake():
+			logo = frappe.get_doc(
+				{"doctype": "File", "file_name": "logo.png", "content": png.getvalue()}
+			).insert()
+			self.addCleanup(logo.delete)
+			pf = self.make(layout_with({"fieldtype": "Image", "custom": 1, "image_url": logo.file_url}))
+			pf.pdf_generator = "Typst"
+			todo = self.make_todo()
+			self.addCleanup(frappe.set_user, "Administrator")
+			frappe.set_user("test@example.com")
+			pdf = PrintFormatGenerator(pf, todo).render_pdf()
 		self.assertEqual(len(PdfReader(BytesIO(pdf)).pages[0].images), 1)
 
 	@unittest.skipUnless(has_typst(), "typst not installed")

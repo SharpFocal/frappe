@@ -1,28 +1,16 @@
 import frappe
-from frappe.model import no_value_fields, table_fields
+from frappe.desk.link_title import get_doc_link_titles
 from frappe.utils.caching import http_cache
-from frappe.www.printview import set_title_values_for_link_and_dynamic_link_fields
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET", "POST"])
 @http_cache(max_age=60 * 10)
 def get_preview_data(doctype: str, docname: str | int):
-	preview_fields = []
 	meta = frappe.get_meta(doctype)
 	if not meta.show_preview_popup:
 		return
 
-	preview_fields = [
-		field.fieldname
-		for field in meta.fields
-		if field.in_preview and field.fieldtype not in no_value_fields and field.fieldtype not in table_fields
-	]
-
-	# no preview fields defined, build list from mandatory fields
-	if not preview_fields:
-		preview_fields = [
-			field.fieldname for field in meta.fields if field.reqd and field.fieldtype not in table_fields
-		]
+	preview_fields = [df.fieldname for df in meta.get_display_fields("in_preview")]
 
 	title_field = meta.get_title_field()
 	image_field = meta.image_field
@@ -47,7 +35,7 @@ def get_preview_data(doctype: str, docname: str | int):
 	doc = None
 	if meta.show_title_field_in_link and meta.title_field:
 		doc = frappe.get_doc(doctype, docname)
-		set_title_values_for_link_and_dynamic_link_fields(meta, doc)
+		setattr(doc, "__link_titles", get_doc_link_titles(doc, with_children=False))
 
 	for key, val in preview_data.items():
 		if val and meta.has_field(key) and key not in [image_field, title_field, "name"]:

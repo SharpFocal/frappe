@@ -14,8 +14,8 @@ from frappe.email.email_body import get_message_id
 from frappe.utils import (
 	cint,
 	get_datetime,
-	get_formatted_email,
 	get_imaginary_pixel_response,
+	get_mail_sender,
 	get_string_between,
 	list_to_str,
 	now_datetime,
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 	from frappe.core.doctype.communication.communication import Communication
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def make(
 	doctype: str | None = None,
 	name: str | int | None = None,
@@ -108,6 +108,11 @@ def make(
 
 		print_format_doc = _print_format_doc_or_none(print_format, doctype)
 		print_format = print_format_doc.name if print_format_doc else "Standard"
+
+		if doctype and name:
+			from frappe.www.printview import validate_print_for_docstatus
+
+			validate_print_for_docstatus(frappe.get_doc(doctype, name))
 
 	if raw_html and not (
 		email_template and frappe.get_cached_value("Email Template", email_template, "use_html")
@@ -189,7 +194,7 @@ def _make(
 ) -> dict[str, str]:
 	"""Internal method to make a new communication that ignores Permission checks."""
 
-	sender = sender or get_formatted_email(frappe.session.user)
+	sender = sender or get_mail_sender()
 	recipients = list_to_str(recipients) if isinstance(recipients, list) else recipients
 	cc = list_to_str(cc) if isinstance(cc, list) else cc
 	bcc = list_to_str(bcc) if isinstance(bcc, list) else bcc
@@ -361,7 +366,7 @@ def update_communication_as_read(name):
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def undo_email_send(communication_name: str):
 	communication = frappe.get_doc("Communication", communication_name)
 

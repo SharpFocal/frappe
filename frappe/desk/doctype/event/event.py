@@ -192,7 +192,7 @@ class Event(Document):
 		communication.subject = self.subject
 		communication.content = self.description if self.description else self.subject
 		communication.communication_date = self.starts_on
-		communication.sender = get_email_address(self.owner)
+		communication.sender = None if self.owner == "Guest" else get_email_address(self.owner)
 		communication.sender_full_name = get_fullname(self.owner)
 		communication.reference_doctype = self.doctype
 		communication.reference_name = self.name
@@ -232,6 +232,11 @@ class Event(Document):
 			if participant.email:
 				continue
 
+			if participant.reference_doctype == "User":
+				if participant.reference_docname != "Guest":
+					participant.email = get_email_address(participant.reference_docname)
+				continue
+
 			if participant.reference_doctype != "Contact":
 				participant_contact = get_default_contact(
 					participant.reference_doctype, participant.reference_docname
@@ -261,7 +266,7 @@ class Event(Document):
 			sync_user_settings()
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def update_attending_status(event_name: str, attendee: str, status: str):
 	event_doc = frappe.get_doc("Event", event_name)
 	caller = frappe.session.user
@@ -279,15 +284,16 @@ def update_attending_status(event_name: str, attendee: str, status: str):
 		return
 
 	user = caller if is_caller else attendee
+	user_email = get_email_address(user) or user
 	for participant in event_doc.event_participants:
-		if _is_participant(participant, user):
+		if _is_participant(participant, user, user_email):
 			frappe.db.set_value("Event Participants", participant.name, "attending", status)
 			return
 
 	frappe.throw(_("Attendee not found in this event."))
 
 
-def _is_participant(participant, user: str) -> bool:
+def _is_participant(participant, user: str, user_email: str) -> bool:
 	"""Whether the Event Participants row references the user or has their email.
 
 	`user` can also be an email that isn't a user's.
@@ -295,8 +301,7 @@ def _is_participant(participant, user: str) -> bool:
 	if participant.reference_doctype == "User" and participant.reference_docname == user:
 		return True
 
-	email = get_email_address(user) or user
-	return bool(participant.email and participant.email.lower() == email.lower())
+	return bool(participant.email and participant.email.lower() == user_email.lower())
 
 
 def _participant_condition(user: str) -> str:
@@ -324,8 +329,9 @@ def has_permission(doc, ptype=None, user=None):
 	if doc.event_type == "Public" or doc.owner == user:
 		return True
 
+	user_email = get_email_address(user) or user
 	for participant in doc.event_participants:
-		if _is_participant(participant, user):
+		if _is_participant(participant, user, user_email):
 			if ptype in ["write", "create", "delete"]:
 				return False
 			return True
@@ -364,7 +370,7 @@ def send_event_digest():
 			)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET", "POST"])
 @http_cache(max_age=5 * 60, stale_while_revalidate=60 * 60)
 def get_events(
 	start: str | date,
@@ -519,7 +525,8 @@ def get_events(
 
 			while target_date <= end:
 				resolve_event(e, target_date=target_date, repeat_till=repeat_till)
-				target_date = add_months(target_date, 1)
+				jump_ahead += 1
+				target_date = add_months(first_occurence_in_range, jump_ahead)
 
 		elif e.repeat_on == "Quarterly":
 			first_occurence_in_range = e.starts_on.date()
@@ -528,7 +535,8 @@ def get_events(
 
 			while target_date <= end:
 				resolve_event(e, target_date=target_date, repeat_till=repeat_till)
-				target_date = add_months(target_date, 3)
+				jump_ahead += 1
+				target_date = add_months(first_occurence_in_range, 3 * jump_ahead)
 
 		elif e.repeat_on == "Yearly":
 			first_occurence_in_range = e.starts_on.date()
@@ -537,7 +545,8 @@ def get_events(
 
 			while target_date <= end:
 				resolve_event(e, target_date=target_date, repeat_till=repeat_till)
-				target_date = add_years(target_date, 1)
+				jump_ahead += 1
+				target_date = add_years(first_occurence_in_range, jump_ahead)
 
 		elif e.repeat_on == "Half Yearly":
 			first_occurence_in_range = e.starts_on.date()
@@ -546,7 +555,8 @@ def get_events(
 
 			while target_date <= end:
 				resolve_event(e, target_date=target_date, repeat_till=repeat_till)
-				target_date = add_months(target_date, 6)
+				jump_ahead += 1
+				target_date = add_months(first_occurence_in_range, 6 * jump_ahead)
 
 	# Remove events that are not in the range and boolean weekdays fields
 	for event in resolved_events:

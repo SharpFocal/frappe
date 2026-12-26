@@ -16,6 +16,7 @@ from frappe.core.api.file import (
 	create_new_folder,
 	get_attached_images,
 	get_files_in_folder,
+	get_spreadsheet_preview,
 	move_file,
 	unzip_file,
 )
@@ -32,7 +33,7 @@ from frappe.exceptions import ValidationError
 from frappe.tests import IntegrationTestCase, UnitTestCase
 from frappe.tests.test_query_builder import db_type_is, run_only_if
 from frappe.tests.utils.test_capabilities import TestService, requires_test_service
-from frappe.utils import get_files_path, set_request
+from frappe.utils import get_files_path, get_user_by_email, set_request
 
 if TYPE_CHECKING:
 	from frappe.core.doctype.file.file import File
@@ -225,6 +226,21 @@ class TestExtensionValidations(IntegrationTestCase):
 		file_name = content = frappe.generate_hash()
 		bad_file = frappe.new_doc("File", file_name=f"{file_name}.phtml", content=content)
 		self.assertRaises(FileTypeNotAllowed, bad_file.insert)
+
+	@IntegrationTestCase.change_settings("System Settings", {"allowed_file_extensions": "JPG\nCSV"})
+	def test_allowlist_skips_external_links(self):
+		set_request(method="POST", path="/")
+		url = "https://drive.example.com/file/d/abc/view?usp=drive_link"
+		with self.set_user("test@example.com"):
+			file = frappe.new_doc("File", file_url=url).insert()
+		self.assertEqual(file.file_url, url)
+
+	@IntegrationTestCase.change_settings("System Settings", {"allowed_file_extensions": "JPG\nCSV"})
+	def test_allowlist_applies_to_links_to_this_site(self):
+		set_request(method="POST", path="/")
+		with self.set_user("test@example.com"):
+			file = frappe.new_doc("File", file_url=frappe.utils.get_url("/files/page.phtml"))
+			self.assertRaises(FileTypeNotAllowed, file.insert)
 
 
 class TestBase64File(IntegrationTestCase):
@@ -974,7 +990,9 @@ class TestFile(IntegrationTestCase):
 
 		with self.set_user("test4@example.com"):
 			self.assertIsNone(find_file_by_url("/private/files/CaseCheck.txt"))
-			self.assertEqual(find_file_by_url("/private/files/casecheck.txt").owner, "test4@example.com")
+			self.assertEqual(
+				find_file_by_url("/private/files/casecheck.txt").owner, get_user_by_email("test4@example.com")
+			)
 
 	def test_find_file_by_url_checks_an_unreadable_doctype_once(self):
 		for i in range(3):
@@ -1022,6 +1040,13 @@ class TestFile(IntegrationTestCase):
 		with self.set_user("test2@example.com"):
 			file = frappe.get_doc(doctype="File", file_url="/private/files/CASECHECK.txt", is_private=1)
 			self.assertRaises(frappe.PermissionError, file.insert)
+
+	def test_unique_url(self):
+		file = frappe.get_doc(doctype="File", name="abc123", file_url="/private/files/a#b?.txt", is_private=1)
+		self.assertEqual(file.unique_url, "/private/files/a%23b%3F.txt?fid=abc123")
+
+		file.file_url = "/api/method/app.get_file?key=private/a.txt"
+		self.assertEqual(file.unique_url, file.file_url)
 
 	def test_zip_files_adds_a_repeated_file_once(self):
 		from frappe.core.doctype.file.file import File
@@ -1230,7 +1255,7 @@ class TestChunkedUpload(IntegrationTestCase):
 		self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
 		return path
 
-	def upload_chunk(self, index, size, total_file_size):
+	def upload(self, content, **fields):
 		from io import BytesIO
 
 		from werkzeug.test import EnvironBuilder
@@ -1238,12 +1263,19 @@ class TestChunkedUpload(IntegrationTestCase):
 
 		from frappe.handler import upload_file
 
-		data = {"file": (BytesIO(b"a" * size), "chunked_upload.txt")}
+		data = {"file": (BytesIO(content), "chunked_upload.txt")}
 		frappe.local.request = Request(EnvironBuilder(method="POST", data=data).get_environ())
-		frappe.form_dict.update(
-			chunk_index=index, total_chunk_count=1000, chunk_byte_offset=0, total_file_size=total_file_size
-		)
+		frappe.form_dict.update(fields)
 		return upload_file()
+
+	def upload_chunk(self, index, size, total_file_size):
+		return self.upload(
+			b"a" * size,
+			chunk_index=index,
+			total_chunk_count=1000,
+			chunk_byte_offset=0,
+			total_file_size=total_file_size,
+		)
 
 	def test_chunk_within_max_file_size_is_kept(self):
 		self.upload_chunk(0, size=10, total_file_size=20)
@@ -1280,6 +1312,20 @@ class TestChunkedUpload(IntegrationTestCase):
 
 		self.assertNotEqual(self.temp_path, other_temp_path)
 		self.assertEqual(os.path.getsize(self.temp_path), 10)
+
+	def test_upload_without_chunks_does_not_use_the_buffer(self):
+		self.upload_chunk(0, size=10, total_file_size=20)
+
+		frappe.form_dict.clear()
+		file = self.upload(b"whole file")
+		self.addCleanup(frappe.delete_doc, "File", file.name, force=True)
+
+		self.assertEqual(file.get_content(), b"whole file")
+		self.assertEqual(self.temp_path.read_bytes(), b"a" * 10)
+
+	def test_incomplete_upload_without_chunks_is_rejected(self):
+		with self.assertRaisesRegex(ValidationError, "incomplete"):
+			self.upload(b"short", total_file_size=10)
 
 	def test_buffer_name_does_not_depend_on_filename_length(self):
 		from frappe.handler import get_chunk_temp_path
@@ -1641,6 +1687,48 @@ class TestAttachment(IntegrationTestCase):
 
 		self.assertEqual([message.get("title") for message in frappe.message_log], ["Protected File"])
 
+	def test_protected_file_keeps_its_document(self):
+		doc = frappe.get_doc(doctype=self.test_protected_doctype, title="test protected reference").insert()
+
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user("test@example.com")
+		file = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "test_protected_reference.txt",
+				"content": "Protected Reference",
+				"attached_to_doctype": self.test_protected_doctype,
+				"attached_to_name": doc.name,
+			}
+		).insert()
+		doc.submit()
+
+		file = frappe.get_doc("File", file.name)
+		file.update({"attached_to_doctype": None, "attached_to_name": None})
+		with self.assertRaises(frappe.ValidationError):
+			file.save()
+
+	def test_attachment_change_checks_stored_record(self):
+		todo = frappe.get_doc(doctype="ToDo", description="test attachment move").insert()
+		file = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "test_attachment_move.txt",
+				"content": "Attachment Move",
+				"is_private": 1,
+				"attached_to_doctype": "ToDo",
+				"attached_to_name": todo.name,
+			}
+		).insert()
+
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user("test2@example.com")
+		own_todo = frappe.get_doc(doctype="ToDo", description="test attachment target").insert()
+		file = frappe.get_doc("File", file.name)
+		file.attached_to_name = own_todo.name
+		with self.assertRaises(frappe.PermissionError):
+			file.save()
+
 	def test_document_delete_cascades_referenced_attachment(self):
 		doc = frappe.get_doc(doctype=self.test_doctype, title="test cascade delete").insert()
 		file = frappe.get_doc(
@@ -1658,6 +1746,46 @@ class TestAttachment(IntegrationTestCase):
 
 		doc.delete()
 		self.assertFalse(frappe.db.exists("File", file.name))
+
+
+class TestTextEditorRowImages(IntegrationTestCase):
+	"""A new record's row image, as the kit's Text Editor sends it before the first save."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from frappe.core.doctype.doctype.test_doctype import new_doctype
+
+		cls.child = new_doctype(
+			istable=1, fields=[{"fieldname": "notes", "fieldtype": "Text Editor", "label": "Notes"}]
+		).insert()
+		cls.parent = new_doctype(
+			fields=[{"fieldname": "rows", "fieldtype": "Table", "options": cls.child.name, "label": "Rows"}]
+		).insert()
+
+	@classmethod
+	def tearDownClass(cls):
+		frappe.db.rollback()
+		frappe.delete_doc_if_exists("DocType", cls.parent.name)
+		frappe.delete_doc_if_exists("DocType", cls.child.name)
+		# The tables drop with DDL, but the DocType rows stay uncommitted and would come back.
+		frappe.db.commit()  # nosemgrep
+
+	def test_row_image_becomes_a_file_on_the_parent(self):
+		doc = frappe.get_doc(
+			doctype=self.parent.name,
+			rows=[
+				{
+					"notes": '<p><img src="data:image/png;filename=my-shot-1.png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="></p>'
+				}
+			],
+		).insert()
+
+		file = frappe.get_doc("File", {"attached_to_doctype": self.parent.name, "attached_to_name": doc.name})
+		self.assertEqual(file.file_name, "my-shot-1.png")
+		self.assertTrue(file.file_url.startswith("/private/files/"))
+		self.assertIn(f'<img src="{file.unique_url}"', doc.rows[0].notes)
+		self.assertNotIn("data:", doc.rows[0].notes)
 
 
 class TestCopyAttachmentsFromAmendedFrom(IntegrationTestCase):
@@ -2221,14 +2349,15 @@ class TestAttachmentsAccess(IntegrationTestCase):
 		self.assertIn("test_user_attachment.txt", user_attachments_files)
 
 	def test_attach_to_doc_without_write_permission_is_blocked(self):
+		user = get_user_by_email("test@example.com")
 		frappe.set_user("test4@example.com")
-		self.assertFalse(frappe.has_permission("User", "write", "test@example.com"))
+		self.assertFalse(frappe.has_permission("User", "write", user))
 
 		attack = frappe.new_doc(
 			"File",
 			file_name="poisoned.svg",
 			attached_to_doctype="User",
-			attached_to_name="test@example.com",
+			attached_to_name=user,
 			content="<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>",
 			is_private=1,
 		)
@@ -2236,9 +2365,7 @@ class TestAttachmentsAccess(IntegrationTestCase):
 
 		frappe.set_user("test@example.com")
 		self.assertEqual(
-			frappe.get_all(
-				"File", filters={"attached_to_doctype": "User", "attached_to_name": "test@example.com"}
-			),
+			frappe.get_all("File", filters={"attached_to_doctype": "User", "attached_to_name": user}),
 			[],
 		)
 
@@ -2850,7 +2977,7 @@ class TestPublicFileRestriction(IntegrationTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		# Create a test user without System Manager role
-		if not frappe.db.exists("User", "test_restricted@example.com"):
+		if not get_user_by_email("test_restricted@example.com"):
 			user = frappe.get_doc(
 				{
 					"doctype": "User",
@@ -2951,7 +3078,7 @@ class TestForcePrivateAttachments(IntegrationTestCase):
 		).insert(ignore_if_duplicate=True)
 
 		cls.user = "test_force_private@example.com"
-		if not frappe.db.exists("User", cls.user):
+		if not get_user_by_email(cls.user):
 			frappe.get_doc(
 				{
 					"doctype": "User",
@@ -3005,14 +3132,16 @@ class TestFileListOwnerRestriction(IntegrationTestCase):
 	ROLE = "_Test Role"
 
 	def setUp(self):
+		self.owner = get_user_by_email(self.OWNER)
+		self.other = get_user_by_email(self.OTHER)
 		frappe.set_user("Administrator")
-		other_user = frappe.get_doc("User", self.OTHER)
+		other_user = frappe.get_doc("User", self.other)
 		if not any(r.role == self.ROLE for r in other_user.roles):
 			other_user.append("roles", {"role": self.ROLE})
 			other_user.save(ignore_permissions=True)
 
 		frappe.set_user(self.OWNER)
-		self.pddr = frappe.get_doc({"doctype": "Personal Data Download Request", "user": self.OWNER}).insert(
+		self.pddr = frappe.get_doc({"doctype": "Personal Data Download Request", "user": self.owner}).insert(
 			ignore_permissions=True
 		)
 		self.file = frappe.new_doc(
@@ -3040,7 +3169,7 @@ class TestFileListOwnerRestriction(IntegrationTestCase):
 
 	def test_shared_but_not_owned_document_still_shows_its_file(self):
 		frappe.set_user("Administrator")
-		frappe.share.add_docshare("Personal Data Download Request", self.pddr.name, self.OTHER, read=1)
+		frappe.share.add_docshare("Personal Data Download Request", self.pddr.name, self.other, read=1)
 
 		frappe.set_user(self.OTHER)
 		files = frappe.get_list("File", filters={"name": self.file.name})
@@ -3058,6 +3187,8 @@ class TestFileListUserPermissionRestriction(IntegrationTestCase):
 	ROLE = "_Test Role"
 
 	def setUp(self):
+		self.restricted = get_user_by_email(self.RESTRICTED)
+		self.other = get_user_by_email(self.OTHER)
 		frappe.set_user("Administrator")
 		frappe.get_doc(
 			doctype="DocType",
@@ -3069,7 +3200,7 @@ class TestFileListUserPermissionRestriction(IntegrationTestCase):
 			],
 			permissions=[{"role": "All", "read": 1, "create": 1}],
 		).insert(ignore_if_duplicate=True)
-		for user in (self.RESTRICTED, self.OTHER):
+		for user in (self.restricted, self.other):
 			user_doc = frappe.get_doc("User", user)
 			if not any(r.role == self.ROLE for r in user_doc.roles):
 				user_doc.append("roles", {"role": self.ROLE})
@@ -3078,7 +3209,7 @@ class TestFileListUserPermissionRestriction(IntegrationTestCase):
 		frappe.get_doc(
 			{
 				"doctype": "User Permission",
-				"user": self.RESTRICTED,
+				"user": self.restricted,
 				"allow": "Role",
 				"for_value": self.ROLE,
 			}
@@ -3151,3 +3282,78 @@ class TestFilePermissionQuery(UnitTestCase):
 		):
 			# should not raise frappe.exceptions.DoesNotExistError
 			get_permission_query_conditions(user="test1@example.com")
+
+
+class TestSpreadsheetPreview(IntegrationTestCase):
+	def setUp(self):
+		from frappe.utils.xlsxutils import make_xlsx
+
+		date = frappe.utils.getdate("2026-12-01")
+		rows = [["Item", "Qty", "Date", "Batch"], *([f"Item {i}", i, date, "B 00:00:00"] for i in range(150))]
+		self.file = self.attach_xlsx(make_xlsx(rows, "Sheet1").getvalue())
+
+	def attach_xlsx(self, content):
+		with self.set_user("test@example.com"):
+			todo = frappe.get_doc(doctype="ToDo", description="spreadsheet preview").insert()
+			return frappe.get_doc(
+				doctype="File",
+				file_name="preview.xlsx",
+				attached_to_doctype="ToDo",
+				attached_to_name=todo.name,
+				is_private=1,
+				content=content,
+			).insert()
+
+	def test_returns_first_rows_and_total(self):
+		with self.set_user("test@example.com"):
+			preview = get_spreadsheet_preview(self.file.name)
+
+		self.assertEqual(preview["rows"][0], ["Item", "Qty", "Date", "Batch"])
+		self.assertEqual(preview["rows"][1], ["Item 0", "0", "2026-12-01", "B 00:00:00"])
+		self.assertEqual(len(preview["rows"]), 101)
+		self.assertEqual(preview["total_rows"], 150)
+
+	def test_needs_read_permission(self):
+		with self.set_user("test1@example.com"):
+			self.assertRaises(frappe.PermissionError, get_spreadsheet_preview, self.file.name)
+
+	def test_rejects_unreadable_file(self):
+		file = self.attach_xlsx(b"not a spreadsheet")
+		with self.set_user("test@example.com"):
+			self.assertRaises(frappe.ValidationError, get_spreadsheet_preview, file.name)
+
+	def test_rejects_linked_file(self):
+		with self.set_user("test@example.com"):
+			file = frappe.get_doc(
+				doctype="File", file_url="https://example.com/report.xlsx", file_name="report.xlsx"
+			).insert()
+			self.assertRaises(frappe.ValidationError, get_spreadsheet_preview, file.name)
+
+	def test_returns_first_columns_and_total(self):
+		from frappe.utils.xlsxutils import make_xlsx
+
+		file = self.attach_xlsx(make_xlsx([[f"Column {i}" for i in range(30)]], "Sheet1").getvalue())
+		with self.set_user("test@example.com"):
+			preview = get_spreadsheet_preview(file.name)
+
+		self.assertEqual(len(preview["rows"][0]), 20)
+		self.assertEqual(preview["total_columns"], 30)
+
+	def test_unknown_total_when_sheet_has_no_size(self):
+		from io import BytesIO
+
+		from openpyxl import Workbook
+
+		workbook = Workbook(write_only=True)
+		sheet = workbook.create_sheet()
+		for i in range(150):
+			sheet.append([f"Row {i}"])
+		content = BytesIO()
+		workbook.save(content)
+
+		file = self.attach_xlsx(content.getvalue())
+		with self.set_user("test@example.com"):
+			preview = get_spreadsheet_preview(file.name)
+
+		self.assertEqual(len(preview["rows"]), 101)
+		self.assertIsNone(preview["total_rows"])

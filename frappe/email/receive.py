@@ -38,6 +38,7 @@ from frappe.utils import (
 	parse_addr,
 	sanitize_html,
 	strip,
+	validate_email_address,
 )
 from frappe.utils.html_utils import clean_email_html
 from frappe.utils.user import is_system_user
@@ -82,40 +83,34 @@ class EmailServer:
 
 	def connect_imap(self):
 		"""Connect to IMAP"""
-		try:
-			if cint(self.settings.use_ssl):
-				self.imap = imaplib.IMAP4_SSL(
-					self.settings.host,
-					self.settings.incoming_port,
-					timeout=self.imap_timeout,
-					ssl_context=ssl.create_default_context(),
-				)
-			else:
-				self.imap = imaplib.IMAP4(
-					self.settings.host, self.settings.incoming_port, timeout=self.imap_timeout
-				)
+		if cint(self.settings.use_ssl):
+			self.imap = imaplib.IMAP4_SSL(
+				self.settings.host,
+				self.settings.incoming_port,
+				timeout=self.imap_timeout,
+				ssl_context=ssl.create_default_context(),
+			)
+		else:
+			self.imap = imaplib.IMAP4(
+				self.settings.host, self.settings.incoming_port, timeout=self.imap_timeout
+			)
 
-				if cint(self.settings.use_starttls):
-					self.imap.starttls()
+			if cint(self.settings.use_starttls):
+				self.imap.starttls()
 
-			if self.settings.use_oauth:
-				Oauth(
-					self.imap,
-					self.settings.email_account,
-					self.settings.username,
-					self.settings.access_token,
-				).connect()
+		if self.settings.use_oauth:
+			Oauth(
+				self.imap,
+				self.settings.email_account,
+				self.settings.username,
+				self.settings.access_token,
+			).connect()
 
-			else:
-				self.imap.login(self.settings.username, self.settings.password)
+		else:
+			self.imap.login(self.settings.username, self.settings.password)
 
-			# connection established!
-			return True
-
-		except _socket.error:
-			# Invalid mail server -- due to refusing connection
-			frappe.msgprint(_("Invalid Mail Server. Please rectify and try again."))
-			raise
+		# connection established!
+		return True
 
 	def connect_pop(self):
 		# this method return pop connection
@@ -149,18 +144,13 @@ class EmailServer:
 
 		except _socket.error:
 			frappe.log_error("POP: Unable to connect")
-
-			# Invalid mail server -- due to refusing connection
-			frappe.msgprint(_("Invalid Mail Server. Please rectify and try again."))
 			raise
 
 		except poplib.error_proto as e:
 			if self.is_temporary_system_problem(e):
 				return False
 
-			else:
-				frappe.msgprint(_("Invalid User Name or Support Password. Please rectify and try again."))
-				raise
+			raise
 
 	def select_imap_folder(self, folder):
 		res = self.imap.select(f'"{folder}"')
@@ -505,14 +495,19 @@ class Email:
 			self.from_email = None
 			return
 
-		if _reply_to and not frappe.db.get_value(
-			"Email Account", {"email_id": extract_email_id(_reply_to), "enable_incoming": 1}, "email_id"
+		reply_to_email = extract_email_id(_reply_to) if _reply_to else None
+		if (
+			reply_to_email
+			and validate_email_address(reply_to_email)
+			and not frappe.db.get_value(
+				"Email Account", {"email_id": reply_to_email, "enable_incoming": 1}, "email_id"
+			)
 		):
-			self.from_email = extract_email_id(_reply_to)
+			self.from_email = reply_to_email
 		else:
 			self.from_email = extract_email_id(_from_email)
 
-		self.from_email = self.from_email.lower()
+		self.from_email = validate_email_address(self.from_email.lower()) or None
 		self.from_real_name = parse_addr(_from_email)[0] if "@" in _from_email else _from_email
 
 	@staticmethod
@@ -772,6 +767,8 @@ class InboundMail(Email):
 
 		communication = frappe.get_doc(data)
 		communication.flags.in_receive = True
+		# the headers are not stored: tell insert hooks that this is an auto-reply or bulk mail
+		communication.flags.is_auto_submitted = self.is_auto_submitted()
 		communication.insert(ignore_permissions=True)
 
 		# Communication might have been modified by some hooks, reload before saving
@@ -798,6 +795,17 @@ class InboundMail(Email):
 		isnotification = self.mail.get("isnotification")
 		return isnotification and ("notification" in isnotification)
 
+	def is_auto_submitted(self):
+		"""Return True for automatic mails, such as out-of-office replies and bounces (RFC 3834)."""
+		auto_submitted = str(self.mail.get("Auto-Submitted") or "no").strip().lower()
+		precedence = str(self.mail.get("Precedence") or "").strip().lower()
+		return (
+			auto_submitted != "no"
+			or "X-Autoreply" in self.mail
+			or "X-Autorespond" in self.mail
+			or precedence in ("bulk", "junk")
+		)
+
 	def is_exist_in_system(self):
 		"""Check if this email already exists in the system(as communication document)."""
 		from frappe.core.doctype.communication.communication import Communication
@@ -805,12 +813,25 @@ class InboundMail(Email):
 		if not self.message_id:
 			return
 
-		return Communication.find_one_by_filters(
-			message_id=self.message_id,
-			email_account=self.email_account.name,
-			sent_or_received="Received",
-			order_by="creation DESC",
-		)
+		filters = {"email_account": self.email_account.name, "sent_or_received": "Received"}
+		if communication := Communication.find_one_by_filters(
+			message_id=self.message_id, order_by="creation DESC", **filters
+		):
+			return communication
+
+		if name := self.get_copy_communication_name(self.message_id):
+			# a copy this site sent of a received mail, e.g. to an assignee who is also this inbox
+			return Communication.find_one_by_filters(name=name, **filters)
+
+	@staticmethod
+	def get_copy_communication_name(message_id: str) -> str | None:
+		"""Return the Communication name in the Message-ID of a copy that this site sent of a received mail.
+
+		The Message-ID is `<random>.<communication>@<site>`, or `<communication>@<site>` for older copies.
+		"""
+		local_part, _, domain = message_id.rpartition("@")
+		if local_part and domain == frappe.local.site:
+			return local_part.rpartition(".")[2]
 
 	def is_sender_same_as_receiver(self):
 		return self.from_email == self.email_account.email_id
@@ -863,9 +884,9 @@ class InboundMail(Email):
 			if self.parent_email_queue() and self.parent_email_queue().communication:
 				communication = Communication.find(self.parent_email_queue().communication, ignore_error=True)
 			else:
-				reference = self.in_reply_to
-				if "@" in self.in_reply_to:
-					reference, _ = self.in_reply_to.split("@", 1)
+				reference = (
+					self.get_copy_communication_name(self.in_reply_to) or self.in_reply_to.split("@", 1)[0]
+				)
 				communication = Communication.find(reference, ignore_error=True)
 
 		self._parent_communication = communication or ""

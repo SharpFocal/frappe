@@ -364,7 +364,7 @@ def init(
 	if not cache or not client_cache:
 		setup_redis_cache_connection()
 
-	setup_module_map(include_all_apps=not (is_request or is_job or frappe.flags.in_migrate))
+	setup_module_map(include_all_apps=not (is_request or is_job))
 
 	local.initialised = True
 
@@ -524,7 +524,11 @@ def log(msg: str) -> None:
 def set_user(username: str):
 	"""Set current user.
 
-	:param username: **User** name to set as current user."""
+	:param username: **User** name to set as current user.
+
+	Best effort: a value with `@` that isn't a user ID is resolved to the ID of the user with that
+	email. If there's no such user, no DB connection, or the lookup fails, `username` is used as given."""
+	username = _resolve_user_id(username)
 	local.session.user = username
 	local.session.sid = username
 	local.cache = {}
@@ -535,6 +539,25 @@ def set_user(username: str):
 	local.role_permissions = {}
 	local.new_doc_templates = {}
 	local.user_perms = None
+
+
+def _resolve_user_id(user: str) -> str:
+	if not user or user in STANDARD_USERS or "@" not in user or not getattr(local, "db", None):
+		return user
+
+	try:
+		user_ids = get_all(
+			"User",
+			filters={"name": ("not in", STANDARD_USERS)},
+			or_filters={"name": user, "email": user.strip().lower()},
+			pluck="name",
+		)
+	except Exception:
+		return user
+
+	if user in user_ids or not user_ids:
+		return user
+	return user_ids[0]
 
 
 def get_user():
@@ -565,6 +588,7 @@ def get_request_header(key, default=None):
 whitelisted: set[Callable] = set()
 guest_methods: set[Callable] = set()
 xss_safe_methods: set[Callable] = set()
+website_user_methods: set[Callable] = set()
 allowed_http_methods_for_whitelisted_func: dict[Callable, tuple[str, ...]] = {}
 
 
@@ -578,17 +602,32 @@ def _in_request_or_test():
 	return getattr(local, "request", None) or in_test
 
 
-def whitelist(allow_guest=False, xss_safe=False, methods=None, force_types=None, rate_limit=None):
+_NOT_SET = object()
+
+
+def whitelist(
+	allow_guest=False,
+	xss_safe=False,
+	methods=None,
+	force_types=None,
+	rate_limit=_NOT_SET,
+	allow_website_user=False,
+):
 	"""
 	Decorator for whitelisting a function and making it accessible via HTTP.
 	Standard request will be `/api/method/[path.to.method]`
 
 	:param allow_guest: Allow non logged-in user to access this method.
+	:param allow_website_user: Allow Website Users (portal users) to access this method.
+	                           Implied by `allow_guest`. Enforced only for apps that set the
+	                           `enforce_website_user_check` hook.
 	:param methods: Allowed http method to access the method.
 	:param force_types: Method should have type annotations. If unset, defaults to hooks
 						specification.
 	:param rate_limit: Pass `rate_limit=None` on a guest method that is deliberately not rate limited.
 						To rate limit a method, put `@frappe.rate_limiter.rate_limit` below this decorator.
+						In tests, CI and `bench start`, a guest method that does neither, or has no
+						`methods`, raises TypeError.
 
 	Use as:
 
@@ -597,11 +636,13 @@ def whitelist(allow_guest=False, xss_safe=False, methods=None, force_types=None,
 	                pass
 	"""
 
-	if rate_limit is not None:
+	if rate_limit is not _NOT_SET and rate_limit is not None:
 		raise TypeError(
 			"Use the @rate_limit(...) decorator to rate limit a method; "
 			"rate_limit=None only marks a guest method as deliberately not rate limited."
 		)
+
+	declares_methods = bool(methods)
 
 	if not methods:
 		methods = ("GET", "POST", "PUT", "DELETE", "QUERY")
@@ -616,7 +657,16 @@ def whitelist(allow_guest=False, xss_safe=False, methods=None, force_types=None,
 	def innerfn(fn):
 		from frappe.utils.typing_validations import validate_argument_types
 
-		global whitelisted, guest_methods, xss_safe_methods, allowed_http_methods_for_whitelisted_func
+		global whitelisted, guest_methods, xss_safe_methods, website_user_methods
+		global allowed_http_methods_for_whitelisted_func
+
+		if allow_guest and (in_test or _dev_server or os.environ.get("CI")):
+			rate_limited = getattr(fn, "_rate_limited", False)
+			if not declares_methods or rate_limited == (rate_limit is None):
+				raise TypeError(
+					f"Guest method {fn.__module__}.{fn.__qualname__} must pass methods=[...] to "
+					"@frappe.whitelist, and either put @rate_limit(...) below it or pass rate_limit=None."
+				)
 
 		# validate argument types if request is present or in test context
 		fn = validate_argument_types(fn, apply_condition=_in_request_or_test, force_types=force_types)
@@ -630,6 +680,9 @@ def whitelist(allow_guest=False, xss_safe=False, methods=None, force_types=None,
 			if xss_safe:
 				xss_safe_methods.add(fn)
 
+		if allow_guest or allow_website_user:
+			website_user_methods.add(fn)
+
 		return fn
 
 	return innerfn
@@ -637,9 +690,10 @@ def whitelist(allow_guest=False, xss_safe=False, methods=None, force_types=None,
 
 def is_whitelisted(method):
 	from frappe.utils import sanitize_html_payload
+	from frappe.utils.user import is_website_user
 
 	app_name = (method.__module__ or "").split(".", 1)[0]
-	from frappe.apps import get_disabled_apps
+	from frappe.apps import get_disabled_apps, get_installed_apps
 
 	if app_name in get_disabled_apps():
 		throw(_("App {0} is disabled on this site").format(app_name), AppDisabledError)
@@ -653,6 +707,21 @@ def is_whitelisted(method):
 		detail = _("Function {0} is not whitelisted.").format(bold(f"{method.__module__}.{method.__name__}"))
 		msg = f"<p>{summary}</p><div>{detail}</div>"
 		throw(msg, PermissionError, title=_("Method Not Allowed"))
+
+	if (
+		method not in website_user_methods
+		and is_website_user()
+		and (
+			app_name not in get_installed_apps()
+			or any(get_hooks("enforce_website_user_check", app_name=app_name))
+		)
+	):
+		method_path = bold(f"{method.__module__}.{method.__name__}")
+		throw(
+			_("Function {0} is not available to Website Users.").format(method_path),
+			WebsiteUserNotAllowedError,
+			title=_("Method Not Allowed"),
+		)
 
 	if is_guest and method not in xss_safe_methods:
 		# strictly sanitize form_dict
@@ -790,7 +859,7 @@ def has_permission(
 	Raise `frappe.PermissionError` if user isn't permitted and `throw` is truthy
 
 	:param doctype: DocType for which permission is to be check.
-	:param ptype: Permission type (`read`, `write`, `create`, `submit`, `cancel`, `amend`). Default: `read`.
+	:param ptype: Permission type from `frappe.permissions.std_rights` or a custom Permission Type of the DocType. Default: `read`.
 	:param doc: [optional] Checks User permissions for given doc.
 	:param user: [optional] Check for given user. Default: current user.
 	:param parent_doctype: Required when checking permission for a child DocType (unless doc is specified).
@@ -826,7 +895,7 @@ def has_website_permission(doc=None, ptype="read", user=None, verbose=False, doc
 	"""Raises `frappe.PermissionError` if not permitted.
 
 	:param doctype: DocType for which permission is to be check.
-	:param ptype: Permission type (`read`, `write`, `create`, `submit`, `cancel`, `amend`). Default: `read`.
+	:param ptype: Permission type from `frappe.permissions.std_rights`. Default: `read`.
 	:param doc: Checks User permissions for given doc.
 	:param user: [optional] Check for given user. Default: current user."""
 
@@ -898,10 +967,10 @@ def generate_hash(txt: str | None = None, length: int = 56) -> str:
 
 
 def set_value(doctype, docname, fieldname, value=None):
-	"""Set document value. Calls `frappe.client.set_value`"""
+	"""Set document value. Calls `frappe.client.set_document_value`"""
 	import frappe.client
 
-	return frappe.client.set_value(doctype, docname, fieldname, value)
+	return frappe.client.set_document_value(doctype, docname, fieldname, value)
 
 
 def get_meta_module(doctype):
@@ -1048,7 +1117,12 @@ def _load_app_hooks(app_name: str | None = None):
 
 		for key, value in inspect.getmembers(app_hooks, predicate=_is_valid_hook):
 			if not key.startswith("_"):
-				append_hook(hooks, key, value)
+				try:
+					append_hook(hooks, key, value)
+				except AttributeError as e:
+					raise TypeError(
+						f"Hook {key!r} in app {app!r} has a different type than the same hook in another app"
+					) from e
 	return hooks
 
 
@@ -1287,7 +1361,7 @@ def build_match_conditions(doctype, as_condition=True):
 
 
 def get_list(doctype, *args, **kwargs):
-	"""List database query via `frappe.model.db_query`. Will also check for permissions.
+	"""List database query via `frappe.model.qb_query`. Will also check for permissions.
 
 	:param doctype: DocType on which query is to be made.
 	:param fields: List of fields or `*`.
@@ -1310,7 +1384,7 @@ def get_list(doctype, *args, **kwargs):
 
 
 def get_all(doctype, *args, **kwargs):
-	"""List database query via `frappe.model.db_query`. Will **not** check for permissions.
+	"""List database query via `frappe.model.qb_query`. Will **not** check for permissions.
 	Parameters are same as `frappe.get_list`
 
 	:param doctype: DocType on which query is to be made.

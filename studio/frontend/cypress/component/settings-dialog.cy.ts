@@ -6,10 +6,10 @@ import { createMemoryHistory, createRouter } from "vue-router"
 // @ts-ignore
 import { FrappeUIProvider, resourcesPlugin } from "frappe-ui"
 
-import "@/setupFrappeUIResource"
+import "@/runtime/setupFrappeUIResource"
 import SettingsDialog from "@/components/Settings/SettingsDialog.vue"
 import useStudioStore from "@/stores/studioStore"
-import type { StudioPage } from "@/types/Studio/StudioPage"
+import type { StudioPage } from "@/runtime/types/Studio/StudioPage"
 
 const APP_NAME = "cypress-settings"
 const RENAMED_APP = "cypress-settings-renamed"
@@ -91,6 +91,13 @@ describe("settings dialog", () => {
 		cy.wait("@save")
 		cy.get_doc("Studio App", APP_NAME).its("data.favicon").should("not.be.ok")
 		cy.get("img[alt='App Favicon']").should("have.attr", "src").and("include", "favicon.png")
+	})
+
+	it("publishes the app as an island", () => {
+		cy.wrap(null).then(() => store.openSettings("app"))
+		cy.get("[role=switch][aria-label='Publish as Island']").click()
+		cy.wait("@save")
+		cy.get_doc("Studio App", APP_NAME).its("data.publish_as_island").should("eq", 1)
 	})
 
 	it("sets the app home", () => {

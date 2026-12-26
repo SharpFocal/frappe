@@ -44,6 +44,28 @@ describe("useOnboarding", () => {
     createResourceMock.mockReset();
   });
 
+  it("asks for the saved status once, however many components use it", async () => {
+    const { useOnboarding } = await import("../onboarding");
+
+    // like a timeline of 285 rows, for a user with no saved steps
+    for (let row = 0; row < 285; row++) useOnboarding("frappecrm");
+    createResourceMock.mock.calls[0][0].onSuccess({});
+    for (let row = 0; row < 285; row++) useOnboarding("frappecrm");
+
+    expect(createResourceMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again after the status request fails", async () => {
+    const { useOnboarding } = await import("../onboarding");
+
+    useOnboarding("frappecrm");
+    useOnboarding("frappecrm");
+    createResourceMock.mock.calls[0][0].onError();
+    useOnboarding("frappecrm");
+
+    expect(createResourceMock).toHaveBeenCalledTimes(2);
+  });
+
   it("closes the panel once the saved status shows onboarding is finished", async () => {
     const { onboarding, showHelpModal, onStatusLoaded } = await load();
 
@@ -142,7 +164,9 @@ describe("useOnboarding", () => {
     expect(vi.mocked(call)).not.toHaveBeenCalled();
 
     onStatusLoaded({
-      frappecrm_onboarding_status: [{ name: "a_role_only_step", completed: true }],
+      frappecrm_onboarding_status: [
+        { name: "a_role_only_step", completed: true },
+      ],
     });
     const saved = JSON.parse(vi.mocked(call).mock.calls.at(-1)?.[1].steps);
     expect(saved).toContainEqual({ name: "invite_team", completed: true });
@@ -226,5 +250,54 @@ describe("useOnboarding", () => {
     onboarding.setUp(shown);
 
     expect(shown.find((s) => s.name === "invite_team")?.completed).toBe(true);
+  });
+
+  it("takes a new order when set up again, keeping each step's progress", async () => {
+    const { onboarding, onStatusLoaded } = await load();
+    onboarding.setUp(steps());
+    onStatusLoaded({});
+    onboarding.updateOnboardingStep("create_first_lead");
+
+    onboarding.setUp(steps().reverse());
+
+    const { useOnboarding } = await import("../onboarding");
+    const shown = useOnboarding("frappecrm")!.steps!;
+    expect(shown.map((s) => s.name)).toEqual([
+      "invite_team",
+      "create_first_lead",
+    ]);
+    expect(shown.find((s) => s.name === "create_first_lead")?.completed).toBe(
+      true,
+    );
+  });
+
+  it("keeps a finished checklist finished when set up again", async () => {
+    const { onboarding, onStatusLoaded } = await load();
+    onboarding.setUp(steps());
+    onStatusLoaded({
+      frappecrm_onboarding_status: steps().map((s) => ({
+        name: s.name,
+        completed: true,
+      })),
+    });
+    expect(onboarding.isOnboardingStepsCompleted.value).toBe(true);
+
+    onboarding.setUp(steps());
+
+    expect(onboarding.stepsCompleted.value).toBe(onboarding.totalSteps.value);
+  });
+
+  it("shows exactly the steps of the latest setUp", async () => {
+    const { onboarding, onStatusLoaded } = await load();
+    onboarding.setUp(steps());
+    onStatusLoaded({});
+
+    const added = { name: "add_note", title: "Add a note", completed: false };
+    onboarding.setUp([...steps().slice(1), added]);
+
+    const { useOnboarding } = await import("../onboarding");
+    const shown = useOnboarding("frappecrm")!.steps!;
+    expect(shown.map((s) => s.name)).toEqual(["invite_team", "add_note"]);
+    expect(onboarding.totalSteps.value).toBe(2);
   });
 });

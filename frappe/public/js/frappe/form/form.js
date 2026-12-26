@@ -11,6 +11,7 @@ import "./success_action";
 import "./script_manager";
 import "./script_helpers";
 import "./sidebar/form_sidebar";
+import "./mobile_overview";
 import "./footer/footer";
 import "./form_tour";
 import { UndoManager } from "./undo_manager";
@@ -68,7 +69,10 @@ frappe.ui.form.get_breadcrumbs = function (frm) {
 	let title = frappe.model.get_doc_title(frm.doc);
 	title = __(title);
 	if (frappe.utils.is_html(title)) title = strip_html(title);
-	items.push({ label: title });
+	const { MobileOverview } = frappe.ui.form;
+	items.push({
+		label: MobileOverview.shows_title(frm) ? MobileOverview.get_page_title(frm) : title,
+	});
 
 	return items;
 };
@@ -168,7 +172,7 @@ frappe.ui.form.Form = class FrappeForm {
 
 		this.viewers = new frappe.ui.form.FormViewers({
 			frm: this,
-			parent: $('<div class="form-viewers d-flex"></div>').prependTo(this.page.page_actions),
+			parent: $('<div class="form-viewers flex"></div>').prependTo(this.page.page_actions),
 		});
 
 		// navigate records keyboard shortcuts
@@ -237,7 +241,7 @@ frappe.ui.form.Form = class FrappeForm {
 			action: () => this.print_doc(),
 			page: this.page,
 			description: __("Print document"),
-			condition: () => frappe.model.can_print(this.doctype, this) && !this.meta.issingle,
+			condition: () => frappe.model.can_print_doc(this),
 		});
 
 		let grid_shortcut_keys = [
@@ -332,6 +336,7 @@ frappe.ui.form.Form = class FrappeForm {
 		}
 
 		this.dashboard = new frappe.ui.form.Dashboard(dashboard_parent, this);
+		this.mobile_overview = new frappe.ui.form.MobileOverview(this);
 
 		this.tour = new frappe.ui.form.FormTour({
 			frm: this,
@@ -351,7 +356,7 @@ frappe.ui.form.Form = class FrappeForm {
 		frappe.model.on(
 			me.doctype,
 			"*",
-			function (fieldname, value, doc, skip_dirty_trigger = false) {
+			function (fieldname, value, doc, skip_dirty_trigger = false, old_value) {
 				// set input
 				if (doc.name == me.docname) {
 					if (!skip_dirty_trigger) {
@@ -368,7 +373,7 @@ frappe.ui.form.Form = class FrappeForm {
 						field.validate(value);
 
 					me.layout.schedule_refresh_dependency();
-					return me.script_manager.trigger(fieldname, doc.doctype, doc.name);
+					return me.script_manager.trigger(fieldname, doc.doctype, doc.name, old_value);
 				}
 			}
 		);
@@ -383,14 +388,19 @@ frappe.ui.form.Form = class FrappeForm {
 			frappe.model.on(
 				df.options,
 				"*",
-				function (fieldname, value, doc, skip_dirty_trigger = false) {
+				function (fieldname, value, doc, skip_dirty_trigger = false, old_value) {
 					if (doc.parent == me.docname && doc.parentfield === df.fieldname) {
 						if (!skip_dirty_trigger) {
 							me.dirty();
 						}
 
 						me.fields_dict[df.fieldname].grid.set_value(fieldname, value, doc);
-						return me.script_manager.trigger(fieldname, doc.doctype, doc.name);
+						return me.script_manager.trigger(
+							fieldname,
+							doc.doctype,
+							doc.name,
+							old_value
+						);
 					}
 				}
 			);
@@ -602,6 +612,11 @@ frappe.ui.form.Form = class FrappeForm {
 		this.layout?.sections.forEach((section) => (section.expanded_by_user = false));
 		frappe.ui.form.close_grid_form();
 		this.viewers && this.viewers.parent.empty();
+		if (this.comment_box && this.docname !== docname) {
+			this.comment_drafts ??= {};
+			this.comment_drafts[this.docname] = this.comment_box.get_value();
+			this.comment_box.set_value(this.comment_drafts[docname] || "");
+		}
 		this.docname = docname;
 		this.setup_docinfo_change_listener();
 	}
@@ -802,6 +817,7 @@ frappe.ui.form.Form = class FrappeForm {
 		} else {
 			this.layout.wrapper.find(".form-page").prepend($dashboard);
 		}
+		this.mobile_overview.attach_wrapper();
 
 		old_wrapper.remove();
 
@@ -977,6 +993,7 @@ frappe.ui.form.Form = class FrappeForm {
 		this.viewers.refresh();
 
 		this.dashboard.refresh();
+		this.mobile_overview.refresh();
 		this.page.set_breadcrumbs(frappe.ui.form.get_breadcrumbs(this));
 
 		this.show_submit_message();
@@ -1284,6 +1301,7 @@ frappe.ui.form.Form = class FrappeForm {
 				method: "frappe.desk.form.linked_with.cancel_all_linked_docs",
 				args: args,
 				freeze: true,
+				freeze_message: __("Cancelling documents..."),
 				callback: (resp) => {
 					if (resp.exc) {
 						return me.handle_save_fail(btn, on_error);
@@ -1615,7 +1633,11 @@ frappe.ui.form.Form = class FrappeForm {
 		// trigger link fields which have default values set
 		if (this.is_new() && this.doc.__run_link_triggers) {
 			$.each(this.fields_dict, function (fieldname, field) {
-				if (field.df.fieldtype == "Link" && this.doc[fieldname]) {
+				if (
+					["Link", "Dynamic Link"].includes(field.df.fieldtype) &&
+					this.doc[fieldname] &&
+					field.get_options()
+				) {
 					// triggers add fetch, sets value in model and runs triggers
 					field.set_value(this.doc[fieldname], true);
 				}
@@ -1631,7 +1653,7 @@ frappe.ui.form.Form = class FrappeForm {
 				this.dashboard.clear_headline();
 				this.dashboard.set_headline_alert(
 					__("This form has been modified after you have loaded it") +
-						'<button class="btn btn-xs btn-primary pull-right" onclick="cur_frm.reload_doc()">' +
+						'<button class="btn btn-xs btn-primary float-right" onclick="cur_frm.reload_doc()">' +
 						__("Refresh") +
 						"</button>",
 					"alert-warning"
@@ -1743,6 +1765,11 @@ frappe.ui.form.Form = class FrappeForm {
 			return;
 		}
 
+		const [view, doctype, docname] = frappe.get_route();
+		if (view !== "Form" || doctype !== this.doctype || docname !== old) {
+			return;
+		}
+
 		frappe.re_route[frappe.router.get_sub_path()] = `${encodeURIComponent(
 			frappe.router.slug(this.doctype)
 		)}/${encodeURIComponent(name)}`;
@@ -1832,7 +1859,7 @@ frappe.ui.form.Form = class FrappeForm {
 			frm: this,
 			subject: __(this.meta.name) + ": " + this.docname,
 			recipients: this.doc.email || this.doc.email_id || this.doc.contact_email,
-			attach_document_print: true,
+			attach_document_print: opts?.attach_document_print ?? true,
 			message: message,
 			// Use layout default email template if one is set
 			email_template: this._layout_email_template || undefined,
@@ -1938,11 +1965,17 @@ frappe.ui.form.Form = class FrappeForm {
 		this.footnote_area = frappe.utils.set_footnote(this.footnote_area, this.body, txt);
 	}
 
-	add_custom_button(label, fn, group, type = "default") {
+	/**
+	 * Add a button to the form's toolbar, or to a dropdown named `group`.
+	 *
+	 * `mobile_icon`, the name of an icon, shows only in the phone menu: on the button's own row
+	 * or, when it has a `group`, on the group's. One button per group is enough to set it.
+	 */
+	add_custom_button(label, fn, group, type = "default", mobile_icon) {
 		// temp! old parameter used to be icon
 		if (group && group.indexOf("fa fa-") !== -1) group = null;
 
-		let btn = this.page.add_inner_button(label, fn, group, type);
+		let btn = this.page.add_inner_button(label, fn, group, type, false, mobile_icon);
 		if (btn) {
 			this.custom_buttons[label] = btn;
 		}
@@ -1962,25 +1995,7 @@ frappe.ui.form.Form = class FrappeForm {
 	// Remove specific custom button by button Label
 	remove_custom_button(label, group) {
 		this.page.remove_inner_button(label, group);
-
-		// Remove actions from menu
 		delete this.custom_buttons[label];
-		let menu_item_label = group ? `${group} > ${label}` : label;
-		let $btn = this.page.is_in_group_button_dropdown(
-			this.page.menu,
-			"li > a.grey-link > span",
-			menu_item_label
-		);
-
-		if ($btn) {
-			let $linkBody = $btn.parent().parent();
-			if ($linkBody) {
-				// If last button, remove divider too
-				let $divider = $linkBody.next(".dropdown-divider");
-				if ($divider) $divider.remove();
-				$linkBody.remove();
-			}
-		}
 	}
 
 	scroll_to_element() {
@@ -1997,7 +2012,7 @@ frappe.ui.form.Form = class FrappeForm {
 			const id = decodeURIComponent(window.location.hash.substring(1));
 			const element = id && document.getElementById(id);
 			if (element) {
-				frappe.utils.scroll_to(element, true, 200, null, null, true);
+				frappe.utils.scroll_to(element, true, 200, $(".main-section"), null, true);
 			} else if (id) {
 				this.scroll_to_field(id) && history.replaceState(null, null, " ");
 			}
@@ -2508,6 +2523,15 @@ frappe.ui.form.Form = class FrappeForm {
 				return;
 			}
 
+			const dynamic_link = fields.find(
+				(df) => df.fieldname === fieldname && df.fieldtype === "Dynamic Link"
+			);
+			if (dynamic_link) {
+				new_doc[dynamic_link.options] = this.doctype;
+				new_doc[fieldname] = this.doc.name;
+				return;
+			}
+
 			// link is not on the parent, look for it in a mandatory child table
 			fields
 				.filter((df) => df.fieldtype === "Table" && df.options && df.reqd)
@@ -2590,7 +2614,8 @@ frappe.ui.form.Form = class FrappeForm {
 		let doctype = this.doctype;
 		let docname = this.docname;
 
-		if (this.doc && !this.is_new()) {
+		const opened_doc = frappe.get_doc(doctype, docname);
+		if (opened_doc && !opened_doc.__islocal) {
 			frappe.realtime.doc_subscribe(doctype, docname);
 		}
 		frappe.realtime.off("docinfo_update");
@@ -2608,7 +2633,7 @@ frappe.ui.form.Form = class FrappeForm {
 				return old_doc.name === doc.name;
 			});
 
-			if (action === "add") {
+			if (action === "add" && docindex === -1) {
 				frappe.model.docinfo[doctype][docname][key].push(doc);
 			}
 			if (docindex > -1) {
@@ -2681,7 +2706,12 @@ frappe.ui.form.Form = class FrappeForm {
 		const new_hash = next_tab_name.replace("__details", "");
 		const url = new URL(window.location.href);
 		url.hash = new_hash;
-		if (url.href !== window.location.href) {
+
+		// On first render the hash can link to a comment or field, which scroll_to_element() still has to read.
+		const hash = window.location.hash.substring(1);
+		const links_to_element =
+			!previous_tab_name && hash && !this.layout.tabs.some((t) => t.df.fieldname === hash);
+		if (url.href !== window.location.href && !links_to_element) {
 			history.replaceState(null, null, url);
 		}
 

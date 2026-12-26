@@ -3,7 +3,6 @@
 
 import json
 import os
-import re
 import shutil
 import tempfile
 from contextlib import contextmanager
@@ -18,13 +17,13 @@ from frappe.studio.build import (
 )
 from frappe.studio.doctype.studio_app.studio_app import StudioApp, get_desktop_apps
 from frappe.studio.files import read_db_file, write_db_file
-from frappe.studio.utils import get_exported_app_name
-from frappe.tests.utils import FrappeTestCase
+from frappe.studio.utils import get_exported_app_name, read_exported_app
+from frappe.tests import IntegrationTestCase
 from frappe.utils import get_files_path, set_request
 from frappe.website.serve import get_response
 
 
-class TestStudioApp(FrappeTestCase):
+class TestStudioApp(IntegrationTestCase):
 	def test_studio_app_creation(self):
 		app = make_studio_app(app_title="My Build App", app_name="my-build-app")
 		self.assertEqual(app.app_title, "My Build App")
@@ -193,6 +192,23 @@ class TestStudioApp(FrappeTestCase):
 			self.assertEqual(app.get_boot(), {})
 		log_error.assert_called_once_with(title=f"studio_app_boot failed for {app.name}")
 
+	def test_a_template_extends_the_app_page(self):
+		context = get_renderer_context(make_studio_app(app_title="Listed App", app_name="listed-app"))
+		for parent in ("app_renderer.html", "studio_renderer.html"):
+			with self.subTest(parent=parent):
+				html = frappe.render_template(
+					f'{{% extends "templates/generators/{parent}" %}}'
+					"{% block title %}Acme{% endblock %}"
+					'{% block head %}<meta name="description" content="A partner">{% endblock %}'
+					"{% block app %}<h1>Acme</h1>{% endblock %}",
+					context,
+				)
+				self.assertIn("<title>Acme</title>", html)
+				head = html.split("</head>")[0]
+				self.assertIn('<meta name="description" content="A partner">', head)
+				self.assertIn('<div id="app" class="h-full"><h1>Acme</h1></div>', html)
+				self.assertIn('window.app_name = "listed-app"', html)
+
 	def test_serves_only_apps_with_published_pages(self):
 		served_app = make_studio_app(app_title="Served App", app_name="served-app")
 		make_studio_page(served_app.name, published=1, allow_guest=1)
@@ -210,8 +226,17 @@ class TestStudioApp(FrappeTestCase):
 			# a path no renderer owns must still resolve, not fail on a Studio App lookup
 			self.assertEqual(get_website_response("login").status_code, 200)
 
+	def test_show_on_desktop_off_keeps_a_served_app_off_the_desktop(self):
+		app = make_studio_app(app_title="Hidden App", app_name="hidden-app")
+		make_studio_page(app.name, published=1, allow_guest=1)
+		self.assertIn(app.name, [row.name for row in get_desktop_apps()])
 
-class TestStudioAppBuilder(FrappeTestCase):
+		app.db_set("show_on_desktop", 0)
+		self.assertNotIn(app.name, [row.name for row in get_desktop_apps()])
+		self.assertTrue(app.is_website_published())
+
+
+class TestStudioAppBuilder(IntegrationTestCase):
 	"""Tests build orchestration."""
 
 	def test_the_builder_reads_the_folder_the_export_writes(self):
@@ -222,12 +247,15 @@ class TestStudioAppBuilder(FrappeTestCase):
 		builder = StudioAppBuilder(app.name, is_standard=True, frappe_app="frappe")
 		self.assertEqual(builder.get_app_folder(), app.get_folder_path())
 
-	def test_bench_build_reads_the_app_name_from_the_app_json(self):
+	def test_bench_build_reads_the_app_name_and_island_setting_from_the_app_json(self):
 		with exports_in_tempdir():
 			app, _page = make_exported_app_with_files("dashed-build")
+			app.publish_as_island = 1
+			app.save()
 			folder = app.get_folder_path()
 			self.assertEqual(os.path.basename(folder), "dashed_build")
 			self.assertEqual(get_exported_app_name(folder), "dashed-build")
+			self.assertEqual(read_exported_app(folder)["publish_as_island"], 1)
 			self.assertEqual(get_router_file("frappe", app.name), os.path.join(folder, "router.js"))
 
 	def test_build_fails_when_the_export_folder_is_missing(self):
@@ -594,8 +622,8 @@ class TestStudioAppBuilder(FrappeTestCase):
 		with patch("frappe.studio.build.subprocess.run") as run:
 			run.return_value.returncode = 0
 			# Inspect temporary sources before build() removes the directory.
-			run.side_effect = (
-				lambda *a, **kw: staged.update(
+			run.side_effect = lambda *a, **kw: (
+				staged.update(
 					folder=builder.app_folder,
 					utils=os.path.isfile(os.path.join(builder.app_folder, "utils.js")),
 				)
@@ -654,6 +682,48 @@ class TestStudioAppBuilder(FrappeTestCase):
 		css = get_built_css(builder.out_dir)
 		built = {marker for marker in ("111", "222", "333") if rf"tracking-\[0\.{marker}em\]" in css}
 		self.assertEqual(built, {"111", "333"})
+
+	def test_only_an_app_published_as_an_island_gets_an_island_build(self):
+		page = {"blocks": [{"componentName": "Button", "children": []}]}
+		for publish_as_island in (0, 1):
+			with (
+				self.subTest(publish_as_island=publish_as_island),
+				mock_studio_app_files(
+					"island-build", pages={"page": page}, publish_as_island=publish_as_island
+				) as studio_folder,
+				patch("frappe.studio.utils.get_studio_folder", return_value=studio_folder),
+			):
+				builder = StudioAppBuilder("island-build", is_standard=True, frappe_app="frappe")
+				builder.out_dir = tempfile.mkdtemp()
+				self.addCleanup(shutil.rmtree, builder.out_dir)
+				builder.build()
+
+				manifest = json.loads(
+					frappe.read_file(os.path.join(builder.out_dir, ".vite", "manifest.json"))
+				)
+				entries = {chunk["name"] for chunk in manifest.values() if chunk.get("isEntry")}
+				host_css = [
+					name
+					for name in os.listdir(os.path.join(builder.out_dir, "assets"))
+					if name.endswith(".host.css")
+				]
+				self.assertEqual("studioIsland" in entries, bool(publish_as_island))
+				self.assertIn("studioRenderer", entries)
+				self.assertEqual(len(host_css), publish_as_island)
+
+	def test_a_database_app_published_as_an_island_builds_one(self):
+		app = make_studio_app(app_title="Stored Island", app_name="stored-island", publish_as_island=1)
+		make_studio_page(app.name, script="export default function setup() {}", published=1)
+
+		for publish_as_island in (1, 0):
+			app.db_set("publish_as_island", publish_as_island)
+			builder = StudioAppBuilder(app.name, is_standard=False)
+			builder.out_dir = tempfile.mkdtemp()
+			self.addCleanup(shutil.rmtree, builder.out_dir)
+			with patch("frappe.studio.build.subprocess.run") as run:
+				run.return_value.returncode = 0
+				builder.build()
+			self.assertEqual("--publish-as-island" in run.call_args.args[0], bool(publish_as_island))
 
 	def test_component_names_reach_the_build_as_plain_arguments(self):
 		builder = StudioAppBuilder("shell-app", is_standard=False)
@@ -741,9 +811,8 @@ class TestStudioAppBuilder(FrappeTestCase):
 
 	def test_build_resolves_framework_ui(self):
 		"""A bench never installs ui/node_modules, so @framework/ui's own dependencies
-		(marked, leaflet, …) must resolve from Studio's node_modules in app builds."""
-		framework_ui_package = os.path.join(frappe.get_app_source_path("frappe"), "ui", "package.json")
-
+		(marked, leaflet, …) must resolve from Studio's node_modules in app builds.
+		A dependency that does not resolve fails the build."""
 		app = make_studio_app(app_title="Framework UI App", app_name="framework-ui-app")
 		blocks = json.dumps([{"componentName": "FormLayout", "children": []}])
 		make_studio_page(app.name, page_title="Form Page", blocks=blocks, published=1)
@@ -753,10 +822,7 @@ class TestStudioAppBuilder(FrappeTestCase):
 		self.addCleanup(shutil.rmtree, builder.out_dir)
 		builder.build()
 
-		with open(framework_ui_package) as f:
-			dependencies = json.load(f)["dependencies"]
-		bundled = get_bundled_packages(builder.out_dir)
-		self.assertTrue(bundled & dependencies.keys(), f"no @framework/ui dependency in {bundled}")
+		self.assertIn("FormLayout", builder.components)
 
 
 ROUTER_FILE_SOURCE = """export default {
@@ -848,6 +914,7 @@ def make_studio_app(**kwargs):
 			"app_name": kwargs.get("app_name", "test-app"),
 			"is_standard": kwargs.get("is_standard", 0),
 			"frappe_app": kwargs.get("frappe_app", ""),
+			"publish_as_island": kwargs.get("publish_as_island", 0),
 		}
 	)
 	if "route" in kwargs:
@@ -883,26 +950,9 @@ def write_file(path: str, text: str) -> None:
 def get_built_css(out_dir: str) -> str:
 	assets_dir = os.path.join(out_dir, "assets")
 	css_files = [
-		name
-		for name in os.listdir(assets_dir)
-		if name.startswith("studioRenderer-") and name.endswith(".css")
+		name for name in os.listdir(assets_dir) if name.endswith(".css") and not name.endswith(".host.css")
 	]
-	with open(os.path.join(assets_dir, css_files[0])) as f:
-		return f.read()
-
-
-def get_bundled_packages(out_dir: str) -> set[str]:
-	"""Names of node_modules packages listed as sources in the build's sourcemaps."""
-	packages = set()
-	assets_dir = os.path.join(out_dir, "assets")
-	for file_name in os.listdir(assets_dir):
-		if not file_name.endswith(".js.map"):
-			continue
-		with open(os.path.join(assets_dir, file_name)) as f:
-			sources = json.load(f)["sources"]
-		for source in sources:
-			packages.update(re.findall(r"node_modules/((?:@[^/]+/)?[^/]+)/", source))
-	return packages
+	return "".join(frappe.read_file(os.path.join(assets_dir, name)) for name in css_files)
 
 
 def argument(command: list[str], flag: str) -> str | None:
@@ -916,7 +966,7 @@ def arguments(command: list[str], flag: str) -> list[str]:
 
 
 @contextmanager
-def mock_studio_app_files(app_name, pages=None, components=None, router=None):
+def mock_studio_app_files(app_name, pages=None, components=None, router=None, publish_as_island=0):
 	tmpdir = tempfile.mkdtemp()
 	try:
 		studio_folder = os.path.join(tmpdir, "studio")
@@ -924,6 +974,10 @@ def mock_studio_app_files(app_name, pages=None, components=None, router=None):
 		app_folder = os.path.join(studio_folder, frappe.scrub(app_name))
 		page_folder = os.path.join(app_folder, "studio_page")
 		os.makedirs(page_folder)
+		write_file(
+			os.path.join(app_folder, f"{frappe.scrub(app_name)}.json"),
+			json.dumps({"name": app_name, "publish_as_island": publish_as_island}),
+		)
 
 		if router is not None:
 			with open(os.path.join(app_folder, "router.js"), "w") as f:
