@@ -207,3 +207,5 @@ playwright-report/
 .playwright-mcp
 # local checkout of frappe-datatable; not a submodule of this repo
 ui/datatable/
+# graphify code index (generated locally, not committed)
+graphify-out/
