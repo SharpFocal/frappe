@@ -1,4 +1,4 @@
-{% from "templates/includes/login/macros.html" import alert_banner %}
+{% from "templates/includes/login/macros.html" import alert_banner, auth_card_icon, auth_card_footer %}
 {% extends "templates/web.html" %}
 {% block navbar %}
 {% if show_language_picker %}
@@ -10,7 +10,9 @@
 <div class="page-card-body flex flex-col gap-4">
 	{{ alert_banner("error") }}
 	<div class="form-group flex flex-col items-start gap-1.5 mb-0">
-		<label class="text-base text-ink-gray-5 w-full mb-0" for="login_email">{{ login_label or _("Email")}}</label>
+		<label class="text-base text-ink-gray-5 w-full mb-0" for="login_email">
+			<svg class="auth-label-icon" aria-hidden="true" focusable="false"><use href="#icon-mail"></use></svg>
+			{{ login_label or _("Email")}}</label>
 		<div class="email-field">
 			<input type="text" id="login_email" class="form-control"
 				placeholder="{% if login_name_placeholder %}{{ login_name_placeholder  }}{% else %}{{ _('jane@example.com') }}{% endif %}"
@@ -21,7 +23,9 @@
 
 	<div class="form-group flex flex-col items-start gap-2 mb-0">
 		<div class="flex flex-col items-start gap-1.5 w-full">
-			<label class="text-base text-ink-gray-5 w-full mb-0" for="login_password">{{ _("Password") }}</label>
+			<label class="text-base text-ink-gray-5 w-full mb-0" for="login_password">
+				<svg class="auth-label-icon" aria-hidden="true" focusable="false"><use href="#icon-lock"></use></svg>
+				{{ _("Password") }}</label>
 			<div class="password-field">
 				<input type="password" id="login_password" class="form-control" placeholder="••••••••"
 					autocomplete="current-password" required>
@@ -52,6 +56,7 @@
 	{% if login_with_email_link %}
 	<a href="#login-with-email-link"
 		class="es-button w-full btn-login-option btn-login-with-email-link">
+		<svg class="auth-btn-icon" aria-hidden="true" focusable="false"><use href="#icon-mail"></use></svg>
 		{{ _("Login with Email Link") }}</a>
 	{% endif %}
 	{% if social_login %}
@@ -79,7 +84,7 @@
 
 {% macro logo_section(title=null, subtitle=null) %}
 <div class="page-card-head flex flex-col items-start gap-4 text-left">
-	<img class="app-logo" src="{{ logo }}">
+	{{ auth_card_icon() }}
 	<div class="page-card-head-text flex flex-col gap-1.5 w-full">
 		{% if title %}
 		<h4 class="text-3xl-bold text-ink-gray-9 w-full mt-0 mb-0">{{ _(title) }}</h4>
@@ -120,6 +125,7 @@
 						<a href="#signup" class="text-p-sm-semibold text-ink-gray-6">{{ _("Sign up") }}</a>
 					</div>
 					{%- endif -%}
+					{{ auth_card_footer() }}
 				</div>
 			</section>
 
@@ -136,6 +142,7 @@
 						<a href="#signup" class="text-p-sm-semibold text-ink-gray-6">{{ _("Sign up") }}</a>
 					</div>
 					{%- endif -%}
+					{{ auth_card_footer() }}
 				</div>
 			</section>
 			{%- endif -%}
@@ -151,6 +158,7 @@
 						<div><a href='/' class='es-button' data-variant="solid">{{ _("Home") }}</a></div>
 					</div>
 					{%- endif -%}
+					{{ auth_card_footer() }}
 				</div>
 			</section>
 
@@ -162,7 +170,9 @@
 							{{ alert_banner("success") }}
 							{{ alert_banner("error") }}
 							<div class="form-group flex flex-col items-start gap-1.5 mb-0">
-								<label class="text-base text-ink-gray-5 w-full mb-0" for="forgot_email">{{ _("Email") }}</label>
+								<label class="text-base text-ink-gray-5 w-full mb-0" for="forgot_email">
+									<svg class="auth-label-icon" aria-hidden="true" focusable="false"><use href="#icon-mail"></use></svg>
+									{{ _("Email") }}</label>
 								<div class="email-field">
 									<input type="email" id="forgot_email" class="form-control"
 										placeholder="{{ _('jane@example.com') }}" required autofocus autocomplete="username">
@@ -178,6 +188,7 @@
 					<div class="text-center sign-up-message text-p-sm text-ink-gray-6 mt-auto mb-0">
 						<a href="#login" class="text-p-sm-semibold text-ink-gray-6">{{ _("Back to sign in") }}</a>
 					</div>
+					{{ auth_card_footer() }}
 				</div>
 			</section>
 
@@ -189,7 +200,9 @@
 							{{ alert_banner("success", _("Please check your email.")) }}
 							{{ alert_banner("error") }}
 							<div class="form-group flex flex-col items-start gap-1.5 mb-0">
-								<label class="text-base text-ink-gray-5 w-full mb-0" for="login_with_email_link_email">{{ _("Email") }}</label>
+								<label class="text-base text-ink-gray-5 w-full mb-0" for="login_with_email_link_email">
+									<svg class="auth-label-icon" aria-hidden="true" focusable="false"><use href="#icon-mail"></use></svg>
+									{{ _("Email") }}</label>
 								<div class="email-field">
 									<input type="email" id="login_with_email_link_email" class="form-control"
 										placeholder="{{ _('jane@example.com') }}" required autofocus autocomplete="username">
@@ -213,12 +226,9 @@
 						<a href="#signup" class="text-p-sm-semibold text-ink-gray-6">{{ _("Sign up") }}</a>
 					</div>
 					{%- endif -%}
+					{{ auth_card_footer() }}
 				</div>
 			</section>
-		</div>
-
-		<div class="auth-panel-footer">
-			<span>{{ _("Powered by") }} <a href="https://www.sharpfocal.com" target="_blank" rel="noopener noreferrer">sharpFocal</a></span>
 		</div>
 	</div>
 </div>

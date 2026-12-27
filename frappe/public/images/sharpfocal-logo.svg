@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="sharpFocal">
 	<title>sharpFocal</title>
 	<defs>
-		<linearGradient id="sharpfocal-badge" x1="0" y1="0" x2="1" y2="1">
-			<stop offset="0" stop-color="#2563EB"/>
-			<stop offset="1" stop-color="#1E3A8A"/>
+		<linearGradient id="sharpfocal-mark" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0" stop-color="#5FB6FF"/>
+			<stop offset="0.55" stop-color="#1F7BFF"/>
+			<stop offset="1" stop-color="#0B4FD6"/>
 		</linearGradient>
 	</defs>
-	<rect x="0" y="0" width="64" height="64" rx="16" fill="url(#sharpfocal-badge)"/>
 	<path
-		d="M44 23 C44 16.5 38.5 12.5 32 12.5 C24.5 12.5 19 16.5 19 22 C19 30 42 27 42 38.5 C42 45.5 36 49.5 29.5 49.5 C23 49.5 18 46 17 40"
+		d="M45 22.5 C45 15.5 39 11 32 11 C24 11 18 15.5 18 21.5 C18 30.5 43 27 43 38.5 C43 46 36.5 50.5 29.5 50.5 C22.5 50.5 17.5 47 16.5 40.5"
 		fill="none"
-		stroke="#FFFFFF"
-		stroke-width="7"
+		stroke="url(#sharpfocal-mark)"
+		stroke-width="9.5"
 		stroke-linecap="round"
 		stroke-linejoin="round"/>
 </svg>

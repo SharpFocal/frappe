@@ -1,3 +1,4 @@
+{% from "templates/includes/login/macros.html" import auth_card_icon, auth_card_footer %}
 {% extends "templates/web.html" %}
 
 {% block title %}{{ _("QR Code") }}{% endblock %}
@@ -18,7 +19,7 @@
 			<section class="for-qr-code">
 				<div class="login-content page-card flex flex-col gap-5">
 					<div class="page-card-head flex flex-col items-start gap-4 text-left">
-						<img class="app-logo" src="{{ logo or '/assets/frappe/images/sharpfocal-logo.svg' }}">
+						{{ auth_card_icon() }}
 						<div class="page-card-head-text flex flex-col gap-1.5 w-full">
 							<h4 class="text-3xl-bold text-ink-gray-9 w-full mt-0 mb-0">{{ _("QR Code for Login Verification") }}</h4>
 							<p class="page-card-subtitle text-p-base text-ink-gray-6 mb-0">{{ _("Scan this code with your authentication app, then return to the verification screen.") }}</p>
@@ -45,12 +46,9 @@
 					<div class="page-card-actions flex flex-col gap-3">
 						<a href="/login" class="es-button w-full btn-login-option">{{ _("Back to sign in") }}</a>
 					</div>
+					{{ auth_card_footer() }}
 				</div>
 			</section>
-		</div>
-
-		<div class="auth-panel-footer">
-			<span>{{ _("Powered by") }} <a href="https://www.sharpfocal.com" target="_blank" rel="noopener noreferrer">sharpFocal</a></span>
 		</div>
 	</div>
 </div>

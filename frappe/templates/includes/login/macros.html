@@ -7,3 +7,22 @@
 	<span class="es-alert__title">{{ text }}</span>
 </div>
 {%- endmacro %}
+
+{# Circular school icon shown at the top of every auth card. #}
+{%- macro auth_card_icon() -%}
+<span class="page-card-head__icon" aria-hidden="true">
+	<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+		<use href="#icon-graduation-cap"></use>
+	</svg>
+</span>
+{%- endmacro %}
+
+{# Static sharpFocal attribution shown inside every auth card. #}
+{%- macro auth_card_footer() -%}
+<div class="auth-card-footer">
+	<span>{{ _("Powered by") }}</span>
+	<a class="auth-card-footer__brand" href="https://www.sharpfocal.com" target="_blank" rel="noopener noreferrer">sharpFocal</a>
+	<span class="auth-card-footer__sep" aria-hidden="true">&bull;</span>
+	<a href="https://www.sharpfocal.com" target="_blank" rel="noopener noreferrer">https://www.sharpfocal.com</a>
+</div>
+{%- endmacro %}
