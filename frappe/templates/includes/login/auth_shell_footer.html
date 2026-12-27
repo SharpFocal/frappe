@@ -1,0 +1,19 @@
+{#
+	Shared footer for the sharpFocal auth pages: the blue wave and the static
+	"Building a brighter future together" note.
+
+	On desktop it overlays the bottom-left of the brand panel; on mobile it
+	flows after the card as a full-width wave at the bottom of the page.
+#}
+<div class="auth-shell-footer">
+	<svg class="auth-brand__curve" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+		<path class="auth-brand__curve-back" d="M0,34 C220,74 480,124 760,146 C1010,164 1220,156 1440,160 L1440,160 L0,160 Z"></path>
+		<path class="auth-brand__curve-front" d="M0,78 C260,116 520,142 780,152 C1030,161 1240,158 1440,160 L1440,160 L0,160 Z"></path>
+	</svg>
+	<p class="auth-brand__note">
+		<svg class="auth-brand__note-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+			<use href="#icon-graduation-cap"></use>
+		</svg>
+		<span>{{ _("Building a brighter future together") }}</span>
+	</p>
+</div>

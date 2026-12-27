@@ -65,8 +65,10 @@ body {
 // ---------------------------------------------------------------------------
 
 .auth-shell {
+	--sf-brand-pane: 57.4%;
+	position: relative;
 	display: grid;
-	grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+	grid-template-columns: var(--sf-brand-pane) minmax(0, 1fr);
 	min-height: 100vh;
 	min-height: 100svh;
 	width: 100%;
@@ -80,10 +82,8 @@ body {
 	isolation: isolate;
 	display: flex;
 	min-width: 0;
-	padding: clamp(32px, 4.4vw, 64px) clamp(32px, 5.5vw, 88px)
-		clamp(24px, 3vw, 36px);
-	// Fallback when no campus image is configured on the site — a bright sky
-	// gradient so the navy welcome text stays readable.
+	padding: clamp(32px, 4.4vw, 64px) clamp(32px, 5.5vw, 88px);
+	// Underlay while the campus photo loads / if it fails.
 	background-image:
 		radial-gradient(120% 80% at 18% 10%, rgba(255, 255, 255, 0.9), transparent 62%),
 		linear-gradient(180deg, #cfe8ff 0%, #eaf5ff 48%, #c9dff5 100%);
@@ -222,7 +222,9 @@ body {
 }
 
 .auth-brand__note {
-	position: relative;
+	position: absolute;
+	left: clamp(32px, 5.5vw, 88px);
+	bottom: clamp(18px, 2.4vw, 32px);
 	z-index: 2;
 	display: flex;
 	align-items: center;
@@ -245,14 +247,23 @@ body {
 	stroke-linejoin: round;
 }
 
-.auth-brand__curve {
+// Desktop: the wave + note overlay the bottom of the brand pane.
+.auth-shell-footer {
 	position: absolute;
 	left: 0;
-	right: 0;
 	bottom: 0;
+	z-index: 2;
+	width: var(--sf-brand-pane);
+	height: clamp(110px, 18vh, 190px);
+	pointer-events: none;
+}
+
+.auth-shell-footer .auth-brand__curve {
+	position: absolute;
+	inset: 0;
 	z-index: 0;
 	width: 100%;
-	height: clamp(110px, 18vh, 190px);
+	height: 100%;
 	pointer-events: none;
 
 	.auth-brand__curve-back {
@@ -698,7 +709,7 @@ body {
 
 @include media-breakpoint-down(lg) {
 	.auth-shell {
-		grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+		--sf-brand-pane: 54.5%;
 	}
 
 	.auth-brand {
@@ -715,55 +726,197 @@ body {
 }
 
 @include media-breakpoint-down(md) {
+	// Mobile reference: sky hero with logo + welcome + campus photo, a white
+	// card overlapping the photo, then a full-width blue wave footer.
 	.auth-shell {
-		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: auto minmax(0, 1fr);
+		--sf-brand-pane: 100%;
+		display: flex;
+		flex-direction: column;
+		min-height: 100vh;
+		min-height: 100svh;
 		overflow: visible;
+		background-image: linear-gradient(180deg, #e2f3ff 0%, #f2faff 38%, #ffffff 68%, #eef6ff 100%);
 	}
 
-	// Brand panel first, card below — matches the mobile reference layout.
 	.auth-brand {
-		padding: calc(var(--spacing) * 8) calc(var(--spacing) * 6);
+		flex: none;
+		padding: 28px 22px 126px;
 		min-height: 0;
+		background-image: linear-gradient(180deg, #cfeaff 0%, #e4f3ff 45%, #d9efff 100%);
+	}
+
+	.auth-brand__bg {
+		background-position: center bottom;
+	}
+
+	.auth-brand__overlay {
+		background-image: linear-gradient(
+			180deg,
+			#cfeaff 0%,
+			#dff2ff 32%,
+			rgba(223, 242, 255, 0.86) 46%,
+			rgba(223, 242, 255, 0.28) 64%,
+			rgba(223, 242, 255, 0) 100%
+		);
 	}
 
 	.auth-brand__content {
-		gap: calc(var(--spacing) * 5);
+		gap: 0;
 		min-height: 0;
+	}
+
+	.auth-brand__logo {
+		gap: 6px;
+	}
+
+	.auth-brand__logo-main {
+		gap: 10px;
+	}
+
+	.auth-brand__logo-mark {
+		width: 40px;
+		height: 40px;
+	}
+
+	.auth-brand__logo-name {
+		font-size: 26px;
+	}
+
+	.auth-brand__logo-tag {
+		font-size: 9px;
+		letter-spacing: 0.14em;
+		gap: 8px;
+
+		&::before {
+			width: 16px;
+			height: 1.5px;
+		}
 	}
 
 	.auth-brand__welcome {
 		max-width: none;
-		margin-top: calc(var(--spacing) * 5);
-		margin-bottom: calc(var(--spacing) * 7);
+		margin-top: 26px;
+		margin-bottom: 0;
+		gap: 4px;
 	}
 
-	.auth-brand__curve {
-		height: 84px;
+	.auth-brand__eyebrow {
+		font-size: clamp(1.45rem, 6.4vw, 1.85rem);
+		font-weight: 700;
+		line-height: 1.15;
+	}
+
+	.auth-brand__school {
+		font-size: clamp(2rem, 9vw, 2.45rem);
+		line-height: 1.12;
+	}
+
+	.auth-brand__tagline {
+		font-size: clamp(0.95rem, 4vw, 1.05rem);
+		margin-top: 4px;
+		font-weight: 500;
 	}
 
 	.auth-panel {
-		padding: calc(var(--spacing) * 8) calc(var(--spacing) * 6)
-			calc(var(--spacing) * 6);
+		position: relative;
+		z-index: 2;
+		flex: 0 0 auto;
+		display: block;
+		margin-top: -70px;
+		padding: 0 16px 16px;
+		background-image: none;
 	}
 
 	.auth-card-area {
-		max-width: 600px;
+		display: block;
+		max-width: 100%;
 	}
 
 	.auth-shell .page-card {
-		max-width: 600px;
+		max-width: 100%;
+		padding: 26px 20px 22px;
+		border-radius: 22px;
+		box-shadow:
+			0 18px 40px -20px rgba(15, 42, 92, 0.35),
+			0 2px 8px rgba(15, 42, 92, 0.06);
+	}
+
+	.auth-shell .page-card .page-card-head__icon {
+		width: 64px;
+		height: 64px;
+
+		svg {
+			width: 30px;
+			height: 30px;
+		}
+	}
+
+	.auth-shell .page-card-head h4 {
+		font-size: 1.55rem;
+	}
+
+	.auth-shell .page-card .page-card-body input[type="text"],
+	.auth-shell .page-card .page-card-body input[type="email"],
+	.auth-shell .page-card .page-card-body input[type="password"] {
+		height: 46px;
+	}
+
+	.auth-shell .page-card .es-button {
+		height: 46px;
+	}
+
+	// Full-width blue wave at the bottom of the mobile page.
+	.auth-shell-footer {
+		position: relative;
+		left: auto;
+		bottom: auto;
+		z-index: 1;
+		width: 100%;
+		height: 112px;
+		margin-top: 6px;
+		overflow: hidden;
+		pointer-events: auto;
+		background-color: #083fa8;
+		background-image: linear-gradient(115deg, #2a8cff 0%, #0b4fd6 45%, #083fa8 100%);
+
+		&::before {
+			content: "";
+			position: absolute;
+			inset: 0;
+			z-index: 0;
+			background-image: linear-gradient(115deg, #4aa3ff 0%, #1f7dff 45%, #0b4fd6 100%);
+			clip-path: polygon(0 28%, 100% 0, 100% 100%, 0 100%);
+		}
+
+		.auth-brand__curve {
+			display: none;
+		}
+
+		.auth-brand__note {
+			left: 20px;
+			right: 20px;
+			bottom: 22px;
+			z-index: 2;
+			font-size: 14px;
+			gap: 10px;
+			text-shadow: none;
+		}
+
+		.auth-brand__note-icon {
+			width: 22px;
+			height: 22px;
+		}
 	}
 }
 
 @include media-breakpoint-down(sm) {
 	.auth-brand {
-		padding: calc(var(--spacing) * 6) calc(var(--spacing) * 4);
+		padding: 24px 18px 112px;
 	}
 
 	.auth-brand__logo-mark {
-		width: 42px;
-		height: 42px;
+		width: 38px;
+		height: 38px;
 	}
 
 	.auth-brand__logo-name {
@@ -771,34 +924,38 @@ body {
 	}
 
 	.auth-brand__logo-tag {
-		font-size: 10px;
+		font-size: 8px;
 		letter-spacing: 0.12em;
+
+		&::before {
+			width: 14px;
+		}
 	}
 
-	.auth-brand__school {
-		font-size: clamp(1.75rem, 7.5vw, 2.25rem);
+	.auth-brand__welcome {
+		margin-top: 22px;
 	}
 
 	.auth-brand__eyebrow {
-		font-size: clamp(1.35rem, 5.5vw, 1.75rem);
+		font-size: 1.4rem;
+	}
+
+	.auth-brand__school {
+		font-size: clamp(1.85rem, 8.6vw, 2.25rem);
 	}
 
 	.auth-brand__tagline {
-		font-size: 1.0625rem;
-	}
-
-	.auth-brand__curve {
-		height: 56px;
+		font-size: 0.975rem;
 	}
 
 	.auth-panel {
-		padding: calc(var(--spacing) * 6) calc(var(--spacing) * 4)
-			calc(var(--spacing) * 5);
+		margin-top: -60px;
+		padding: 0 14px 14px;
 	}
 
 	.auth-shell .page-card {
-		padding: calc(var(--spacing) * 6) calc(var(--spacing) * 5);
-		border-radius: 18px;
+		padding: 22px 16px 18px;
+		border-radius: 20px;
 	}
 
 	.auth-shell .page-card .page-card-head__icon {
@@ -808,6 +965,47 @@ body {
 		svg {
 			width: 28px;
 			height: 28px;
+		}
+	}
+
+	.auth-shell .page-card-head h4 {
+		font-size: 1.45rem;
+	}
+
+	.auth-shell .page-card-subtitle {
+		font-size: 0.9rem;
+	}
+
+	.auth-shell .page-card .page-card-body label {
+		font-size: 14px;
+	}
+
+	.auth-shell .page-card .page-card-body input[type="text"],
+	.auth-shell .page-card .page-card-body input[type="email"],
+	.auth-shell .page-card .page-card-body input[type="password"] {
+		height: 44px;
+		font-size: 14.5px;
+	}
+
+	.auth-shell .page-card .es-button {
+		height: 46px;
+		font-size: 15px;
+	}
+
+	.auth-shell-footer {
+		height: 104px;
+		margin-top: 4px;
+
+		.auth-brand__note {
+			left: 18px;
+			right: 18px;
+			bottom: 20px;
+			font-size: 13.5px;
+		}
+
+		.auth-brand__note-icon {
+			width: 20px;
+			height: 20px;
 		}
 	}
 }
