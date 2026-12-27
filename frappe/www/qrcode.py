@@ -6,11 +6,13 @@ from urllib.parse import parse_qsl
 import frappe
 from frappe import _
 from frappe.twofactor import get_qr_svg_code
+from frappe.website.doctype.website_settings.website_settings import get_login_branding
 
 
 def get_context(context):
 	context.no_cache = 1
 	context.qr_code_user, context.qrcode_svg = get_user_svg_from_cache()
+	context.update(get_login_branding())
 
 
 def get_query_key():

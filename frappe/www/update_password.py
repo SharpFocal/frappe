@@ -2,6 +2,7 @@
 # License: MIT. See LICENSE
 from frappe import _
 from frappe.core.doctype.navbar_settings.navbar_settings import get_app_logo
+from frappe.website.doctype.website_settings.website_settings import get_login_branding
 
 no_cache = 1
 
@@ -10,3 +11,4 @@ def get_context(context):
 	context.no_breadcrumbs = True
 	context.parents = [{"name": "me", "title": _("My Account")}]
 	context.logo = get_app_logo()
+	context.update(get_login_branding())

@@ -17,6 +17,7 @@ from frappe.utils.html_utils import get_icon_html
 from frappe.utils.jinja import guess_is_path
 from frappe.utils.oauth import get_oauth2_authorize_url, get_oauth_keys, redirect_post_login
 from frappe.utils.password import get_decrypted_password
+from frappe.website.doctype.website_settings.website_settings import get_login_branding
 from frappe.website.utils import get_home_page
 
 no_cache = True
@@ -52,6 +53,7 @@ def get_context(context):
 	context["app_name"] = (
 		frappe.get_website_settings("app_name") or frappe.get_system_settings("app_name") or _("Frappe")
 	)
+	context.update(get_login_branding())
 
 	signup_form_template = frappe.get_hooks("signup_form_template")
 	if signup_form_template and len(signup_form_template):

@@ -51,6 +51,10 @@ class WebsiteSettings(Document):
 		indexing_authorization_code: DF.Data | None
 		indexing_refresh_token: DF.Data | None
 		indexing_refresh_token_secret: DF.Password | None
+		login_background_image: DF.AttachImage | None
+		login_school_name: DF.Data | None
+		login_school_tagline: DF.Data | None
+		login_welcome_heading: DF.Data | None
 		navbar_template: DF.Link | None
 		navbar_template_values: DF.Code | None
 		robots_txt: DF.Code | None
@@ -272,6 +276,21 @@ def get_website_settings(context=None):
 	context.boot = get_boot_data()
 
 	return context
+
+
+def get_login_branding() -> dict:
+	"""Per-site branding values for the login, password-reset and related auth pages/emails.
+
+	Reads only this site's Website Settings (never anything derived from the hostname), so values
+	are isolated per site and cache safely through `Website Settings.on_update`. Missing values
+	are returned as empty strings and simply render nothing in templates.
+	"""
+	return {
+		"login_welcome_heading": frappe.get_website_settings("login_welcome_heading") or "",
+		"login_school_name": frappe.get_website_settings("login_school_name") or "",
+		"login_school_tagline": frappe.get_website_settings("login_school_tagline") or "",
+		"login_background_image": frappe.get_website_settings("login_background_image") or "",
+	}
 
 
 def get_items(parentfield: str) -> list[dict]:

@@ -23,6 +23,10 @@
   "show_footer_on_login",
   "column_break_9",
   "app_logo",
+  "login_welcome_heading",
+  "login_school_name",
+  "login_school_tagline",
+  "login_background_image",
   "section_break_6",
   "website_theme",
   "website_theme_image",
@@ -402,6 +406,30 @@
    "fieldname": "app_logo",
    "fieldtype": "Attach Image",
    "label": "App Logo"
+  },
+  {
+   "description": "Heading shown at the top of the login page welcome panel, e.g. \"Welcome to\". Leave blank to hide it.",
+   "fieldname": "login_welcome_heading",
+   "fieldtype": "Data",
+   "label": "Welcome Heading"
+  },
+  {
+   "description": "School name shown on the login and password pages. Leave blank to hide it.",
+   "fieldname": "login_school_name",
+   "fieldtype": "Data",
+   "label": "School Name"
+  },
+  {
+   "description": "School tagline shown under the school name on the login and password pages. Leave blank to hide it.",
+   "fieldname": "login_school_tagline",
+   "fieldtype": "Data",
+   "label": "School Tagline"
+  },
+  {
+   "description": "Campus photo used as the login page background. Leave blank to use the default background.",
+   "fieldname": "login_background_image",
+   "fieldtype": "Attach Image",
+   "label": "Login Background Image"
   },
   {
    "fieldname": "account_deletion_settings_section",
