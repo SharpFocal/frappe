@@ -1,0 +1,50 @@
+{#
+	Shared branding panel for the sharpFocal auth pages (login, password reset,
+	2FA QR setup, auth messages).
+
+	Renders the static sharpFocal brand, the site's configurable welcome block
+	and the campus background. Every site-configurable value is optional —
+	anything left blank in Website Settings is simply omitted, so the panel
+	still renders cleanly on a fresh site.
+
+	Consumed by:
+	  frappe/www/login.html
+	  frappe/www/update-password.html
+	  frappe/www/qrcode.html
+	  frappe/www/login_message.html
+#}
+<aside class="auth-brand{% if not login_background_image %} auth-brand--fallback{% endif %}">
+	{% if login_background_image %}
+	<div class="auth-brand__bg" style="background-image: url('{{ login_background_image }}');"></div>
+	{% endif %}
+	<div class="auth-brand__overlay" aria-hidden="true"></div>
+
+	<div class="auth-brand__content">
+		<a class="auth-brand__logo" href="https://www.sharpfocal.com" target="_blank" rel="noopener noreferrer">
+			<img class="auth-brand__logo-mark" src="/assets/frappe/images/sharpfocal-logo.svg" alt="{{ _('sharpFocal') }}">
+			<span class="auth-brand__logo-text">
+				<span class="auth-brand__logo-name">sharpFocal</span>
+				<span class="auth-brand__logo-tag">SMARTER • SIMPLER • TOGETHER</span>
+			</span>
+		</a>
+
+		<div class="auth-brand__welcome">
+			{% if login_welcome_heading %}
+			<p class="auth-brand__eyebrow">{{ login_welcome_heading }}</p>
+			{% endif %}
+			{% if login_school_name %}
+			<h1 class="auth-brand__school">{{ login_school_name }}</h1>
+			{% endif %}
+			{% if login_school_tagline %}
+			<p class="auth-brand__tagline">{{ login_school_tagline }}</p>
+			{% endif %}
+		</div>
+
+		<p class="auth-brand__note">{{ _("Building a brighter future together") }}</p>
+	</div>
+
+	<svg class="auth-brand__curve" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+		<path class="auth-brand__curve-back" d="M0,96 C260,150 520,158 800,118 C1040,84 1250,58 1440,72 L1440,160 L0,160 Z"></path>
+		<path class="auth-brand__curve-front" d="M0,124 C280,168 560,172 840,136 C1080,106 1260,90 1440,100 L1440,160 L0,160 Z"></path>
+	</svg>
+</aside>

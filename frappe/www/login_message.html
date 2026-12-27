@@ -1,0 +1,47 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title or _("Message") }}{% endblock %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+
+{% block head_include %}
+{{ include_style('login.bundle.css') }}
+{% endblock %}
+
+{% block page_content %}
+<div class="auth-shell">
+	{% include "templates/includes/login/auth_brand_panel.html" %}
+
+	<div class="auth-panel">
+		<div class="auth-card-area">
+			<section class="for-auth-message">
+				<div class="login-content page-card flex flex-col gap-5">
+					<div class="page-card-head flex flex-col items-start gap-4 text-left">
+						<img class="app-logo" src="{{ logo or '/assets/frappe/images/sharpfocal-logo.svg' }}">
+						<div class="page-card-head-text flex flex-col gap-1.5 w-full">
+							<h4 class="text-3xl-bold text-ink-gray-9 w-full mt-0 mb-0">{{ title or _("Message") }}</h4>
+							{% if message %}
+							<p class="page-card-subtitle text-p-base text-ink-gray-6 mb-0">{{ message }}</p>
+							{% endif %}
+							{% if error_code %}
+							<p class="text-p-sm text-ink-gray-5 mb-0">{{ _("Status: {0}").format(error_code) }}</p>
+							{% endif %}
+						</div>
+					</div>
+
+					<div class="page-card-actions flex flex-col gap-3">
+						<a href="{{ primary_action or '/login' }}" class="es-button w-full" data-variant="solid">
+							{{ primary_label or _("Back to sign in") }}
+						</a>
+					</div>
+				</div>
+			</section>
+		</div>
+
+		<div class="auth-panel-footer">
+			<span>{{ _("Powered by") }} <a href="https://www.sharpfocal.com" target="_blank" rel="noopener noreferrer">sharpFocal</a></span>
+		</div>
+	</div>
+</div>
+{% endblock %}

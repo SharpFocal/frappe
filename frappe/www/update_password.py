@@ -9,6 +9,7 @@ no_cache = 1
 
 def get_context(context):
 	context.no_breadcrumbs = True
+	context.full_width = True
 	context.parents = [{"name": "me", "title": _("My Account")}]
 	context.logo = get_app_logo()
 	context.update(get_login_branding())

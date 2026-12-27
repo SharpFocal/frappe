@@ -43,6 +43,7 @@ def get_context(context):
 
 	context.no_header = True
 	context.for_test = "login.html"
+	context.full_width = True
 	context["title"] = "Login"
 	context["hide_login"] = True  # dont show login link on login page again.
 	context["provider_logins"] = []
@@ -122,7 +123,12 @@ def get_context(context):
 def login_via_token(login_token: str):
 	sid = frappe.cache.get_value(f"login_token:{login_token}", expires=True)
 	if not sid:
-		frappe.respond_as_web_page(_("Invalid Request"), _("Invalid Login Token"), http_status_code=417)
+		frappe.respond_as_web_page(
+			_("Invalid Request"),
+			_("Invalid Login Token"),
+			http_status_code=417,
+			template="login_message",
+		)
 		return
 
 	frappe.local.form_dict.sid = sid
@@ -170,7 +176,10 @@ def _send_login_link(email: str, lang: str, redirect_to: str | None = None):
 		link = _generate_temporary_login_link(email, expiry, redirect_to)
 
 		app_name = (
-			frappe.get_website_settings("app_name") or frappe.get_system_settings("app_name") or _("Frappe")
+			get_login_branding().get("login_school_name")
+			or frappe.get_website_settings("app_name")
+			or frappe.get_system_settings("app_name")
+			or _("Frappe")
 		)
 
 		subject = _("Login To {0}").format(app_name)
@@ -230,6 +239,7 @@ def login_via_key(key: str):
 			_("The link you trying to login is invalid or expired."),
 			http_status_code=403,
 			indicator_color="red",
+			template="login_message",
 		)
 
 

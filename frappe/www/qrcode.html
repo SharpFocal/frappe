@@ -2,26 +2,56 @@
 
 {% block title %}{{ _("QR Code") }}{% endblock %}
 
-{% block page_content %}
-<h1>{{ _("QR Code for Login Verification") }}</h1>
-<div class='row'>
-	<div class='col-sm-6'>
-		<p>{{ _("Hi {0}").format(qr_code_user.first_name | e) }},</p>
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
 
-		<p>{{ _("Steps to verify your login") }}:</p>
-			<ol>
-			<li> {{ _("Open your authentication app on your mobile phone.") }}
-			<li> {{ _("Scan the QR Code and enter the resulting code displayed.") }}
-			<li> {{ _("Return to the Verification screen and enter the code displayed by your authentication app") }}
-			</ol>
-		</p>
-		<br>
-		<p class='text-muted small'>{{ _("Authentication Apps you can use are:") }}
-			FreeOTP, Google Authenticator, Lastpass Authenticator, Authy and Duo Mobile.
-		</p>
-	</div>
-	<div class='col-sm-6' style='padding-top: 15px;'>
-		<img src="data:image/svg+xml;base64,{{qrcode_svg}}">
+{% block head_include %}
+{{ include_style('login.bundle.css') }}
+{% endblock %}
+
+{% block page_content %}
+<div class="auth-shell">
+	{% include "templates/includes/login/auth_brand_panel.html" %}
+
+	<div class="auth-panel">
+		<div class="auth-card-area">
+			<section class="for-qr-code">
+				<div class="login-content page-card flex flex-col gap-5">
+					<div class="page-card-head flex flex-col items-start gap-4 text-left">
+						<img class="app-logo" src="{{ logo or '/assets/frappe/images/sharpfocal-logo.svg' }}">
+						<div class="page-card-head-text flex flex-col gap-1.5 w-full">
+							<h4 class="text-3xl-bold text-ink-gray-9 w-full mt-0 mb-0">{{ _("QR Code for Login Verification") }}</h4>
+							<p class="page-card-subtitle text-p-base text-ink-gray-6 mb-0">{{ _("Scan this code with your authentication app, then return to the verification screen.") }}</p>
+						</div>
+					</div>
+
+					<div class="page-card-body flex flex-col gap-4">
+						<p class="text-base text-ink-gray-6 mb-0">{{ _("Hi {0},").format(qr_code_user.first_name | e) }}</p>
+						<ol class="qr-code-steps text-base text-ink-gray-6">
+							<li>{{ _("Open your authentication app on your mobile phone.") }}</li>
+							<li>{{ _("Scan the QR Code and enter the resulting code displayed.") }}</li>
+							<li>{{ _("Return to the Verification screen and enter the code displayed by your authentication app.") }}</li>
+						</ol>
+						<p class="text-p-sm text-ink-gray-5 mb-0">
+							{{ _("Authentication Apps you can use are:") }}
+							{{ _("FreeOTP, Google Authenticator, Lastpass Authenticator, Authy and Duo Mobile.") }}
+						</p>
+					</div>
+
+					<div class="qr-code-image">
+						<img src="data:image/svg+xml;base64,{{ qrcode_svg }}" alt="{{ _("QR Code for login verification") }}">
+					</div>
+
+					<div class="page-card-actions flex flex-col gap-3">
+						<a href="/login" class="es-button w-full btn-login-option">{{ _("Back to sign in") }}</a>
+					</div>
+				</div>
+			</section>
+		</div>
+
+		<div class="auth-panel-footer">
+			<span>{{ _("Powered by") }} <a href="https://www.sharpfocal.com" target="_blank" rel="noopener noreferrer">sharpFocal</a></span>
+		</div>
 	</div>
 </div>
 {% endblock %}

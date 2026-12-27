@@ -5,12 +5,15 @@ from urllib.parse import parse_qsl
 
 import frappe
 from frappe import _
+from frappe.core.doctype.navbar_settings.navbar_settings import get_app_logo
 from frappe.twofactor import get_qr_svg_code
 from frappe.website.doctype.website_settings.website_settings import get_login_branding
 
 
 def get_context(context):
 	context.no_cache = 1
+	context.full_width = True
+	context.logo = get_app_logo()
 	context.qr_code_user, context.qrcode_svg = get_user_svg_from_cache()
 	context.update(get_login_branding())
 

@@ -588,6 +588,7 @@ class User(Document):
 	def send_welcome_mail_to_user(self):
 		from frappe.email.email_body import get_brand_name
 		from frappe.utils import get_url
+		from frappe.website.doctype.website_settings.website_settings import get_login_branding
 
 		link = self._reset_password()
 		subject = None
@@ -609,7 +610,9 @@ class User(Document):
 			dict(
 				link=link,
 				site_url=get_url(),
-				app_name=get_brand_name() or "Frappe",
+				app_name=(
+					get_login_branding().get("login_school_name") or get_brand_name() or "Frappe"
+				),
 			),
 			custom_template=welcome_email_template,
 			wrapper=None if welcome_email_template else "templates/emails/auth_email.html",

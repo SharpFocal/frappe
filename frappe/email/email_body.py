@@ -429,6 +429,8 @@ def get_formatted_html(
 		"subject": subject,
 	}
 
+	from frappe.website.doctype.website_settings.website_settings import get_login_branding
+
 	if raw_html:
 		rendered_email = message
 	else:
@@ -442,6 +444,9 @@ def get_formatted_html(
 				"footer": get_footer(email_account, footer),
 			}
 		)
+		# Per-site school identity for the auth email wrapper. Harmless for
+		# wrappers that don't reference these.
+		params.update(get_login_branding())
 		rendered_email = frappe.get_template(wrapper).render(params)
 
 	html = scrub_urls(rendered_email)
