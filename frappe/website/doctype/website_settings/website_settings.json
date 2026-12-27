@@ -26,7 +26,6 @@
   "login_welcome_heading",
   "login_school_name",
   "login_school_tagline",
-  "login_background_image",
   "section_break_6",
   "website_theme",
   "website_theme_image",
@@ -424,12 +423,6 @@
    "fieldname": "login_school_tagline",
    "fieldtype": "Data",
    "label": "School Tagline"
-  },
-  {
-   "description": "Campus photo used as the login page background. Leave blank to use the default background.",
-   "fieldname": "login_background_image",
-   "fieldtype": "Attach Image",
-   "label": "Login Background Image"
   },
   {
    "fieldname": "account_deletion_settings_section",

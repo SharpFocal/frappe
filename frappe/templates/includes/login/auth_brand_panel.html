@@ -3,8 +3,7 @@
 	2FA QR setup, auth messages).
 
 	Renders the static sharpFocal brand, the site's configurable welcome block
-	and the campus background. The site's "Login Background Image" overrides the
-	bundled default campus photo; blank fields simply render nothing.
+	and the bundled campus background. Blank text fields simply render nothing.
 
 	Consumed by:
 	  frappe/www/login.html
@@ -13,7 +12,7 @@
 	  frappe/www/login_message.html
 #}
 <aside class="auth-brand">
-	<div class="auth-brand__bg" style="background-image: url('{{ login_background_image or '/assets/frappe/images/auth-campus.jpg' }}');"></div>
+	<div class="auth-brand__bg" style="background-image: url('/assets/frappe/images/auth-campus.jpg');"></div>
 	<div class="auth-brand__overlay" aria-hidden="true"></div>
 
 	<div class="auth-brand__content">

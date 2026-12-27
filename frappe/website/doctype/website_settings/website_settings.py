@@ -51,7 +51,6 @@ class WebsiteSettings(Document):
 		indexing_authorization_code: DF.Data | None
 		indexing_refresh_token: DF.Data | None
 		indexing_refresh_token_secret: DF.Password | None
-		login_background_image: DF.AttachImage | None
 		login_school_name: DF.Data | None
 		login_school_tagline: DF.Data | None
 		login_welcome_heading: DF.Data | None
@@ -289,7 +288,6 @@ def get_login_branding() -> dict:
 		"login_welcome_heading": frappe.get_website_settings("login_welcome_heading") or "",
 		"login_school_name": frappe.get_website_settings("login_school_name") or "",
 		"login_school_tagline": frappe.get_website_settings("login_school_tagline") or "",
-		"login_background_image": frappe.get_website_settings("login_background_image") or "",
 	}
 
 
